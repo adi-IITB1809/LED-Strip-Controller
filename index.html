@@ -66,7 +66,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 <body>
 <header><div>
   <div class="top">
-    <div><h1>LED controller <small>v6</small></h1><span id="status" role="status">Not connected</span></div>
+    <div><h1>LED controller <small>v7</small></h1><span id="status" role="status">Not connected</span></div>
     <button id="connect" class="main">Connect</button>
     <button id="power" aria-pressed="false">Power</button>
   </div>
@@ -172,6 +172,8 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
     <div id="moves" class="list"></div>
     <h3>Colours</h3>
     <div id="pals" class="wrap"></div>
+    <label class="row" for="punchy">Beat contrast <output id="punchyOut"></output></label><input id="punchy" type="range" min="0" max="100">
+    <p>Higher makes the strip darker between beats, for a harder hit.</p>
     <label class="row" for="sens">Beat sensitivity <output id="sensOut"></output></label><input id="sens" type="range" min="1" max="100">
   </div>
 </section>
@@ -233,7 +235,7 @@ const S = {
   hue: 18, sat: 85, bri: 70, speed: 50, on: true, look: { type: 'solid' }, mine: [], favs: [], scenes: [], alarms: [],
   move: { colours: ['#ff3b1f', '#ffb000', '#0066ff'], mode: 2, forward: true },
   steps: [{ c: '#ff3b1f', hold: 1, fade: 2 }, { c: '#7a00ff', hold: 1, fade: 2 }],
-  show: 'dj', pal: 'Neon', gap: 40, sens: 55, source: 'tab', micCmd: 0, micSens: 80, power: 0, order: [0, 1, 2], login: true,
+  show: 'dj', pal: 'Neon', gap: 40, sens: 55, punchy: 60, source: 'tab', micCmd: 0, micSens: 80, power: 0, order: [0, 1, 2], login: true,
 };
 try { Object.assign(S, JSON.parse(localStorage.getItem('led') || '{}')); } catch {}
 let saveT;
@@ -357,7 +359,14 @@ function stopLive() {
 }
 function stopSleep() { clearInterval(sleepT); sleepT = 0; dimBy = 1; $('sleepOut').textContent = ''; }
 function stopAll() { micOff(); stopLive(); stopSleep(); awake(false); }
-function show(c) { shown = c; liveFx = 0; drop('effect'); send(cmd.colour(c), 'colour'); }
+// LEDs look far brighter at low power than a screen does: 20% power still looks about half bright.
+// So music fades are sent with a curve that keeps the hue and full beats, but takes dim levels right down to off.
+function deepen(c) {
+  const top = Math.max(...c) / 255; if (!top) return c;
+  const want = Math.min(1, top) ** (1 + S.punchy / 100 * 3);
+  return want < .012 ? [0, 0, 0] : c.map(v => v / top * want);
+}
+function show(c) { shown = c; liveFx = 0; drop('effect'); send(cmd.colour(audio ? deepen(c) : c), 'colour'); }
 function ensureOn() { if (!S.on) { S.on = true; send(cmd.power(true), 'power'); $('power').setAttribute('aria-pressed', true); } }
 function micOff() { micOn = -1; press('eq', 'i', -1); $('eqOut').textContent = ''; $('finder').hidden = true; }
 function apply(look) {
@@ -416,9 +425,9 @@ function makeEar() {
       const gap = now - lastBeat;
       if (gap < 1500) { gaps = [...gaps, gap].slice(-9); let v = 60000 / [...gaps].sort((x, y) => x - y)[gaps.length >> 1]; while (v < 75) v *= 2; while (v > 170) v /= 2; bpm = Math.round(v); typical = gaps.length > 4 ? [...gaps].sort((x, y) => x - y)[gaps.length >> 1] : 0; }
       lastBeat = now; n++; hit = 1;
-    } else hit *= Math.exp(-dt / .22);
+    } else if (now - lastBeat > 90) hit *= Math.exp(-dt / .22); // hold full power long enough to reach the strip
     const snap = Math.max(0, high - prevHigh);
-    if (!quiet && !beat && snap > .05 && snap > highAvg * 4 && now - lastClap > 280 && now - lastBeat > 120) { clap = 1; lastClap = now; } else clap *= Math.exp(-dt / .16);
+    if (!quiet && !beat && snap > .05 && snap > highAvg * 4 && now - lastClap > 280 && now - lastBeat > 120) { clap = 1; lastClap = now; } else if (now - lastClap > 70) clap *= Math.exp(-dt / .16);
     highAvg += (snap - highAvg) * ease(1.2); prevHigh += (high - prevHigh) * ease(.03);
     // Every song is quiet between two kicks, so only call it calm once that has lasted a while.
     if (!quiet || !loudAt) loudAt = now;
@@ -444,7 +453,7 @@ const tempo = m => clamp(((m.bpm || 110) - 60) * .85, 20, 95);
 function drift(m, pal) {
   phase += m.dt * (.12 + m.loud * .15); level(1);
   const i = Math.floor(phase);
-  show(mix(PURE[at(pal, i)], PURE[at(pal, i + 1)], phase - i).map(v => v * (m.quiet ? .12 : .25 + .6 * m.loud)));
+  show(mix(PURE[at(pal, i)], PURE[at(pal, i + 1)], phase - i).map(v => v * (m.quiet ? .3 : .5 + .5 * m.loud)));
 }
 const SHOWS = {
   dj: ['Auto DJ', 'Hits the beat, glides in calm parts, bursts from the middle on a drop.', (m, pal, now) => {
@@ -454,14 +463,14 @@ const SHOWS = {
     SHOWS[Math.floor(m.n / 16) % 2 ? 'kick' : 'punch'][2](m, pal, now);
   }],
   punch: ['Bass punch', 'A new colour on every beat, then a quick fade.', (m, pal) => {
-    level(1); show(PURE[at(pal, m.n)].map(v => v * (.04 + .96 * m.hit)));
+    level(1); show(PURE[at(pal, m.n)].map(v => v * m.hit));
   }],
   kick: ['Kick and clap', 'Kicks flash one colour, claps and snares flash another.', (m, pal) => {
     level(1); const a = PURE[at(pal, m.n >> 4)], b = PURE[at(pal, (m.n >> 4) + 1)];
-    show(a.map((v, i) => Math.min(255, v * (.04 + .96 * m.hit) + b[i] * m.clap)));
+    show(a.map((v, i) => Math.min(255, v * m.hit + b[i] * m.clap)));
   }],
-  pulse: ['Heartbeat', 'One colour that swells on each beat. Changes colour every 16 beats.', (m, pal) => {
-    level(1); show(PURE[at(pal, m.n >> 4)].map(v => v * (.2 + .8 * m.hit)));
+  pulse: ['Heartbeat', 'One colour that hits on each beat and fades to dark. Changes colour every 16 beats.', (m, pal) => {
+    level(1); show(PURE[at(pal, m.n >> 4)].map(v => v * m.hit));
   }],
   burst: ['Centre burst', 'Colour opens from the middle out to both ends. A new colour every 4 beats.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
@@ -480,7 +489,7 @@ const SHOWS = {
   }],
   melody: ['Melody glow', 'Colour follows the tune, from low notes to high. Good for vocals.', (m, pal) => {
     const x = clamp(m.tone * 1.6, 0, .999) * (pal.length - 1), i = Math.floor(x);
-    level(1); show(mix(PURE[pal[i]], PURE[pal[Math.min(i + 1, pal.length - 1)]], x - i).map(v => v * (m.quiet ? .08 : .15 + .85 * m.loud)));
+    level(1); show(mix(PURE[pal[i]], PURE[pal[Math.min(i + 1, pal.length - 1)]], x - i).map(v => v * (m.quiet ? .2 : .35 + .65 * m.loud)));
   }],
   drift: ['Slow drift', 'Soft blends that breathe with the volume. For calm songs.', drift],
 };
@@ -667,7 +676,7 @@ function render() {
   $('power').setAttribute('aria-pressed', S.on); $('login').setAttribute('aria-pressed', S.login);
   $('auto').setAttribute('aria-pressed', S.look.type === 'effect' && S.look.n === 255);
   $('fwd').setAttribute('aria-pressed', S.move.forward); $('back').setAttribute('aria-pressed', !S.move.forward);
-  press('modes', 'i', S.move.mode); pickShow(S.show); press('pals', 'k', S.pal); drawSource(); $('micSens').value = S.micSens; $('micSensOut').textContent = S.micSens + '%'; $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
+  press('modes', 'i', S.move.mode); pickShow(S.show); press('pals', 'k', S.pal); drawSource(); $('punchy').value = S.punchy; $('punchyOut').textContent = S.punchy + '%'; $('micSens').value = S.micSens; $('micSensOut').textContent = S.micSens + '%'; $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
   drawEffects(); drawSteps(); drawLists();
 }
 
@@ -681,6 +690,7 @@ const drag = () => {
 $('hue').oninput = $('sat').oninput = drag;
 $('bri').oninput = () => { S.bri = +$('bri').value; $('briOut').textContent = S.bri + '%'; setBright(); save(); };
 $('speed').oninput = () => { S.speed = +$('speed').value; $('speedOut').textContent = S.speed + '%'; send(cmd.speed(S.speed), 'speed'); save(); };
+$('punchy').oninput = () => { S.punchy = +$('punchy').value; $('punchyOut').textContent = S.punchy + '%'; save(); };
 $('sens').oninput = () => { S.sens = +$('sens').value; $('sensOut').textContent = S.sens + '%'; save(); };
 $('saveColour').onclick = () => { const c = hex(colour()); if (!S.mine.includes(c)) S.mine.push(c); drawLists(); save(); };
 $('clearColours').onclick = () => { S.mine.pop(); drawLists(); save(); };
