@@ -151,6 +151,10 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 
 <section id="p-setup" hidden>
   <h2>Set up your strip</h2>
+  <h3>Test run for tuning</h3>
+  <p>Plays 16 patterns in about a minute, with a blue flash before each. Film it with a second phone or camera so the music shows can be matched to your strip.</p>
+  <p><button id="testRun">Start test run</button></p>
+  <p id="testOut" role="status"></p>
   <h3>Does Power work?</h3>
   <p>Controllers use different power commands. If the Power button does nothing, choose another and try again.</p>
   <div class="wrap" id="powers"></div>
@@ -340,27 +344,27 @@ const PURE = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 190, 0], [0, 255, 255
 const PALS = { Neon: [5, 4, 0], Fire: [0, 3], Ocean: [2, 4], Club: [2, 5, 0], Ice: [4, 6, 2], Jungle: [1, 3, 4], Rainbow: [0, 3, 1, 4, 2, 5] };
 const FX = { open: i => 94 + i, close: i => 87 + i, run: (i, back) => 108 + 2 * i + back, comet: (i, back) => 25 + 2 * i + back };
 const fx = (n, restart) => { if (n !== liveFx || restart) { liveFx = n; drop('colour'); send(cmd.effect(n), 'effect'); } };
-const level = v => { v = clamp(v, .04, 1); if (Math.abs(v - liveLvl) > .04 || (v === 1 && liveLvl !== 1)) { liveLvl = v; setBright(); } };
+const level = v => { v = clamp(v, .04, 1); if (Math.abs(v - liveLvl) > .1 || (v === 1 && liveLvl !== 1)) { liveLvl = v; setBright(); } };
 const pace = v => { v = clamp(Math.round(v / 5) * 5, 5, 100); if (v !== liveSpeed) { liveSpeed = v; send(cmd.speed(v), 'speed'); } };
 const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 
 // Turns the sound spectrum into musical events. No page or Bluetooth access, so it can be tested alone.
 function makeEar() {
-  let peak = .15, prev = 0, fluxAvg = .01, fast = 0, slow = 0, hit = 0, lastBeat = -1e9, calmFrom = 0, n = 0, bpm = 0, gaps = [], calm = true, tone = .5, last = 0;
+  let typical = 0, peak = .15, prev = 0, fluxAvg = .01, fast = 0, slow = 0, hit = 0, lastBeat = -1e9, calmFrom = 0, n = 0, bpm = 0, gaps = [], calm = true, tone = .5, last = 0;
   return ({ bass, mid, high }, now, sens) => {
     const dt = clamp((now - (last || now - 40)) / 1000, .01, .25); last = now;
     const all = (bass + mid + high) / 3, ease = tau => 1 - Math.exp(-dt / tau);
     peak = Math.max(bass, peak * Math.exp(-dt / 12), .12);
     const b = bass / peak, flux = Math.max(0, bass - prev);
     const quiet = all < .04;
-    const beat = !quiet && b > .55 && flux > .015 && flux > fluxAvg * (4.2 - sens / 33) && now - lastBeat > 300;
+    const beat = !quiet && b > .55 && flux > .015 && flux > fluxAvg * (4.2 - sens / 33) && now - lastBeat > Math.max(300, typical * .6);
     fluxAvg += (flux - fluxAvg) * ease(1.2); prev += (bass - prev) * ease(.03);
     fast += (all - fast) * ease(.5); slow += (all - slow) * ease(slow ? 9 : .5);
     let dropped = false;
     if (beat) {
       dropped = calm && n > 8 && now - calmFrom > 1800;
       const gap = now - lastBeat;
-      if (gap < 1500) { gaps = [...gaps, gap].slice(-9); let v = 60000 / [...gaps].sort((x, y) => x - y)[gaps.length >> 1]; while (v < 75) v *= 2; while (v > 170) v /= 2; bpm = Math.round(v); }
+      if (gap < 1500) { gaps = [...gaps, gap].slice(-9); let v = 60000 / [...gaps].sort((x, y) => x - y)[gaps.length >> 1]; while (v < 75) v *= 2; while (v > 170) v /= 2; bpm = Math.round(v); typical = gaps.length > 4 ? [...gaps].sort((x, y) => x - y)[gaps.length >> 1] : 0; }
       lastBeat = now; n++; hit = 1;
     } else hit *= Math.exp(-dt / .22);
     const isCalm = quiet || now - lastBeat > 1700 || (!beat && fast < slow * .62);
@@ -371,7 +375,14 @@ function makeEar() {
   };
 }
 
-let phase = 0, burst = 0;
+let phase = 0, burst = 0, turnN = 0, turnAt = 0, turns = 0;
+// The strip needs time to draw a pattern. Restarting one on every beat only makes it flash, so patterns
+// change every few beats and never within 1.2 s, while brightness follows each beat without going dark.
+function turn(m, now, beats) {
+  if (liveFx && !(m.beat && m.n - turnN >= beats && now - turnAt > 1200)) return false;
+  turnN = m.n; turnAt = now; turns++; return true;
+}
+const glow = m => level(.6 + .4 * m.hit);
 const at = (pal, i) => pal[((i % pal.length) + pal.length) % pal.length];
 const tempo = m => clamp(((m.bpm || 110) - 60) * .85, 20, 95);
 // Slow blend between theme colours, breathing with the volume. Used whenever a song goes quiet.
@@ -383,26 +394,26 @@ function drift(m, pal) {
 const SHOWS = {
   dj: ['Auto DJ', 'Reads the song. Glides when calm, runs with the beat, bursts on the drop.', (m, pal, now) => {
     if (m.drop) burst = now + 2600;
-    if (now < burst) { pace(100); level(1); if (m.drop || m.beat) fx(FX.open(m.drop ? 6 : at(pal, m.n)), true); return; }
+    if (now < burst) { pace(65); level(1); if (m.drop) fx(FX.open(6), true); return; }
     if (m.calm) return drift(m, pal);
     const part = Math.floor(m.n / 16) % 4, bar = Math.floor(m.n / 4);
-    pace(tempo(m) + (m.peak ? 20 : 0)); level(.35 + .65 * m.hit);
+    pace(tempo(m) + (m.peak ? 20 : 0)); glow(m);
     if (part === 0) fx(FX.comet(at(pal, bar), bar % 2));
-    if (part === 1) { if (m.beat && m.n % 2 === 0) fx((m.n % 4 ? FX.close : FX.open)(at(pal, bar)), true); }
-    if (part === 2) fx(FX.run(at(pal, bar), (m.n >> 1) % 2));
+    if (part === 1) { pace(50); if (turn(m, now, 4)) fx((turns % 2 ? FX.open : FX.close)(at(pal, turns >> 1))); }
+    if (part === 2) fx(FX.run(at(pal, bar), bar % 2));
     if (part === 3) { level(1); show(PURE[at(pal, m.n)].map(v => v * (.12 + .88 * m.hit))); }
   }],
-  burst: ['Centre burst', 'Every beat opens from the middle of the ceiling out to both ends.', (m, pal) => {
+  burst: ['Centre burst', 'Colour opens from the middle out to both ends. A new colour every 4 beats, with a pulse on each beat.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
-    pace(tempo(m) + 25); level(.3 + .7 * m.hit); if (m.beat) fx(FX.open(at(pal, m.n)), true);
+    pace(50); glow(m); if (turn(m, now, 4)) fx(FX.open(at(pal, turns)));
   }],
-  tide: ['In and out', 'Opens from the middle on one beat, closes back in on the next.', (m, pal) => {
+  tide: ['In and out', 'Opens from the middle, then closes back in, pulsing on each beat.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
-    pace(tempo(m) + 15); level(.4 + .6 * m.hit); if (m.beat) fx((m.n % 2 ? FX.open : FX.close)(at(pal, m.n >> 1)), true);
+    pace(50); glow(m); if (turn(m, now, 4)) fx((turns % 2 ? FX.open : FX.close)(at(pal, turns >> 1)));
   }],
-  bounce: ['Ping-pong', 'Light runs one way along the wall, then turns around on the beat.', (m, pal) => {
+  bounce: ['Ping-pong', 'Light runs one way along the wall, then turns around every 4 beats.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
-    pace(tempo(m) + 10); level(.4 + .6 * m.hit); if (m.beat && m.n % 2 === 0) fx(FX.run(at(pal, m.n >> 2), (m.n >> 1) % 2), true);
+    pace(tempo(m)); glow(m); if (turn(m, now, 4)) fx(FX.run(at(pal, turns >> 1), turns % 2));
   }],
   comet: ['Comet chase', 'A glowing tail that speeds up as the song gets louder.', (m, pal) => {
     pace(m.quiet ? 10 : 20 + 75 * m.loud); level(m.quiet ? .15 : .3 + .7 * Math.max(m.hit, m.loud * .7)); fx(FX.comet(at(pal, m.n >> 3), 0));
@@ -592,6 +603,29 @@ setInterval(() => {
 
 $('powers').onclick = e => { if (e.target.dataset.i) { S.power = +e.target.dataset.i; press('powers', 'i', S.power); save(); } };
 $('login').onclick = () => { S.login = !S.login; render(); save(); if (S.login) send(cmd.login()); };
+const TEST = [[94, 50], [95, 50], [96, 50], [97, 50], [98, 50], [99, 50], [100, 50], [87, 50], [108, 50], [109, 50], [25, 50], [94, 20], [94, 80], [57, 50], [94, 50, 'restart'], [94, 50, 'pulse']];
+let testing = 0;
+$('testRun').onclick = async () => {
+  if (testing) { testing = 0; return; }
+  if (!chr) { $('testOut').textContent = 'Connect to your strip first.'; return; }
+  const run = testing = Date.now(), wait = ms => new Promise(r => setTimeout(r, ms)), ok = () => testing === run && chr;
+  stopAll(); ensureOn(); awake(true); S.look = { type: 'solid' }; send(cmd.mic(0), 'mic'); send(cmd.bright(100), 'bright');
+  $('testRun').textContent = 'Stop test run';
+  for (const [i, [n, speed, how]] of TEST.entries()) {
+    if (!ok()) break;
+    $('testOut').textContent = `${i + 1} of ${TEST.length}: pattern ${n}, speed ${speed}${how ? ', ' + how : ''}`;
+    show([0, 0, 255]); await wait(600);
+    send(cmd.speed(speed), 'speed'); send(cmd.effect(n), 'effect');
+    for (let t = 0; t < 6 && ok(); t++) {
+      await wait(500);
+      if (how === 'restart' && t < 5) send(cmd.effect(n), 'effect');
+      if (how === 'pulse') send(cmd.bright(t % 2 ? 100 : 40), 'bright');
+    }
+  }
+  const done = ok(); testing = 0; awake(false);
+  $('testRun').textContent = 'Start test run'; $('testOut').textContent = done ? 'Finished.' : 'Stopped.';
+  setBright(); send(cmd.speed(S.speed), 'speed'); show(colour());
+};
 // Colour test: light one raw channel at a time, ask what it looks like, and work out the order.
 const RGB = ['Red', 'Green', 'Blue'];
 function orderIdle(t) { $('orderText').textContent = t; $('orderBtns').innerHTML = '<button data-go="1">Start colour test</button><button data-reset="1">Reset</button>'; }
