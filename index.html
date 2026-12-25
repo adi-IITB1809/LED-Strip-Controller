@@ -64,7 +64,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 <body>
 <header><div>
   <div class="top">
-    <div><h1>LED controller</h1><span id="status" role="status">Not connected</span></div>
+    <div><h1>LED controller <small>v4</small></h1><span id="status" role="status">Not connected</span></div>
     <button id="connect" class="main">Connect</button>
     <button id="power" aria-pressed="false">Power</button>
   </div>
@@ -88,7 +88,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 
 <section id="p-effects" hidden>
   <h2>Built-in effects</h2>
-  <p>These run on the strip itself, so they keep going with your phone locked. The preview above is approximate.</p>
+  <p>These run on the strip itself, so they keep going with your phone locked. The preview above shows what each one is meant to look like.</p>
   <label class="row" for="speed">Speed <output id="speedOut"></output></label><input id="speed" type="range" min="1" max="100">
   <div class="wrap"><button id="prev">Previous</button><button id="next">Next</button><button id="auto">Auto cycle</button><button id="favOnly" aria-pressed="false">Favourites</button></div>
   <label class="row" for="find">Search</label><input id="find" type="search" placeholder="curtain, red, backward">
@@ -350,7 +350,7 @@ const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 
 // Turns the sound spectrum into musical events. No page or Bluetooth access, so it can be tested alone.
 function makeEar() {
-  let typical = 0, peak = .15, prev = 0, fluxAvg = .01, fast = 0, slow = 0, hit = 0, lastBeat = -1e9, calmFrom = 0, n = 0, bpm = 0, gaps = [], calm = true, tone = .5, last = 0;
+  let loudAt = 0, highAt = 0, typical = 0, peak = .15, prev = 0, fluxAvg = .01, fast = 0, slow = 0, hit = 0, lastBeat = -1e9, calmFrom = 0, n = 0, bpm = 0, gaps = [], calm = true, tone = .5, last = 0;
   return ({ bass, mid, high }, now, sens) => {
     const dt = clamp((now - (last || now - 40)) / 1000, .01, .25); last = now;
     const all = (bass + mid + high) / 3, ease = tau => 1 - Math.exp(-dt / tau);
@@ -367,11 +367,14 @@ function makeEar() {
       if (gap < 1500) { gaps = [...gaps, gap].slice(-9); let v = 60000 / [...gaps].sort((x, y) => x - y)[gaps.length >> 1]; while (v < 75) v *= 2; while (v > 170) v /= 2; bpm = Math.round(v); typical = gaps.length > 4 ? [...gaps].sort((x, y) => x - y)[gaps.length >> 1] : 0; }
       lastBeat = now; n++; hit = 1;
     } else hit *= Math.exp(-dt / .22);
-    const isCalm = quiet || now - lastBeat > 1700 || (!beat && fast < slow * .62);
+    // Every song is quiet between two kicks, so only call it calm once that has lasted a while.
+    if (!quiet || !loudAt) loudAt = now;
+    if (beat || fast >= slow * .55 || !highAt) highAt = now;
+    const silent = now - loudAt > 1500, isCalm = silent || now - lastBeat > 2400 || now - highAt > 2400;
     if (isCalm && !calm) calmFrom = now;
     calm = isCalm;
     if (mid + high > .05) tone += (high / (mid + high) - tone) * ease(.35);
-    return { bass: b, mid, high, all, hit, beat, n, bpm, quiet, calm, drop: dropped, peak: !calm && fast > slow * 1.08, tone, loud: clamp(all / Math.max(slow * 1.5, .08), 0, 1), dt };
+    return { bass: b, mid, high, all, hit, beat, n, bpm, quiet: silent, calm, drop: dropped, peak: !calm && fast > slow * 1.08, tone, loud: clamp(all / Math.max(slow * 1.5, .08), 0, 1), dt };
   };
 }
 
@@ -649,18 +652,41 @@ $('strip').innerHTML = '<i></i>'.repeat(N);
 const leds = [...$('strip').children], still = matchMedia('(prefers-reduced-motion: reduce)');
 const WORDS = { red: '#ff0000', green: '#00ff00', blue: '#0000ff', yellow: '#ffff00', cyan: '#00ffff', violet: '#a000ff', white: '#ffffff', black: '#000000' };
 const seven = ['red', 'green', 'blue', 'yellow', 'cyan', 'violet', 'white'].map(k => WORDS[k]);
-let lastDraw = 0;
+// What a built-in pattern is meant to look like, `ms` after it started: one [colour, brightness] per LED.
+function pixels(n, ms, speed, count) {
+  const name = (EFFECTS[n - 1] || 'Forward 7 colours').toLowerCase(), back = name.includes('backward');
+  let cs = /[67] colours/.test(name) ? seven : (name.match(/red|green|blue|yellow|cyan|violet|white|black/g) || ['white']).map(w => WORDS[w]);
+  const sweep = 100 + (100 - speed) * 30, k = ms / sweep, turn = Math.floor(k), part = k - turn, last = count - 1;
+  const at = i => cs[((i % cs.length) + cs.length) % cs.length], place = i => back ? last - i : i;
+  const line = f => Array.from({ length: count }, (_, i) => f(i));
+  if (/curtain/.test(name)) { // new colour spreads from the middle, or closes in from the ends, over the old one
+    if (cs.length < 2) cs = [cs[0], '#000000'];
+    const reach = Math.min(1, part * 1.6);
+    return line(i => { const d = Math.abs(i - last / 2) / (count / 2); return [at((name.includes('close') ? 1 - d : d) < reach ? turn : turn - 1), 1]; });
+  }
+  if (/trailing/.test(name)) return line(i => { const d = part * (count + 9) - place(i); return [at(turn), d >= 0 && d < 9 ? (1 - d / 9) ** 1.5 : 0]; });
+  if (/run|horse|spot/.test(name)) {
+    const on = / on /.test(name) && cs.length > 1;
+    return line(i => { const d = part * (count + 3) - place(i), hit = d >= 0 && d < 3; return on ? [hit ? cs[0] : cs[cs.length - 1], 1] : [at(turn), hit ? 1 : 0]; });
+  }
+  if (/hop|strobe/.test(name)) return line(() => [at(Math.floor(ms / 700)), 1]);
+  if (/gradual/.test(name)) return line(() => [hex(mix(rgb(at(turn)), rgb(at(turn + 1)), part)), 1]);
+  return line(i => [at(Math.floor((place(i) - k * count / 2) / 3)), 1]);
+}
+let lastDraw = 0, fxShown = 0, fxFrom = 0;
 function preview(t) {
   requestAnimationFrame(preview);
-  if (t - lastDraw < 60) return; lastDraw = t;
-  const l = S.look, fxNow = audio ? liveFx : l.type === 'effect' ? l.n : 0, live = (seqT || audio) && !fxNow, k = S.on ? .15 + .85 * S.bri / 100 * dimBy * (audio ? liveLvl : 1) : .06;
-  let cs, dir = 1;
-  if (live) cs = [hex(shown)];
-  else if (fxNow) { const n = (EFFECTS[fxNow - 1] || '7 colours').toLowerCase(); cs = /[67] colours/.test(n) ? seven : (n.match(/red|green|blue|yellow|cyan|violet|white|black/g) || ['white']).map(w => WORDS[w]); if (cs.length < 2) cs = [...cs, '#000000']; dir = /backward|close/.test(n) ? -1 : 1; }
-  else if (l.type === 'move') { cs = l.move.colours; dir = l.move.forward ? 1 : -1; }
-  else cs = [hex(colour())];
-  const off = still.matches ? 0 : Math.floor(t / (420 - (audio && liveSpeed || S.speed) * 3.6));
-  leds.forEach((e, i) => { e.style.background = cs[(((Math.floor((i - dir * off) / 3)) % cs.length) + cs.length) % cs.length]; e.style.opacity = k; });
+  if (t - lastDraw < 40) return; lastDraw = t;
+  const l = S.look, n = audio ? liveFx : l.type === 'effect' ? l.n : 0, speed = audio && liveSpeed || S.speed;
+  const k = S.on ? .15 + .85 * S.bri / 100 * dimBy * (audio ? liveLvl : 1) : .06;
+  if (n !== fxShown) { fxShown = n; fxFrom = t; }
+  let px;
+  if (n) px = pixels(n, still.matches ? 900 : t - fxFrom, speed, N);
+  else if (l.type === 'move' && !audio && !seqT) {
+    const cs = l.move.colours, off = still.matches ? 0 : Math.floor(t / (420 - speed * 3.6)) * (l.move.forward ? 1 : -1);
+    px = leds.map((_, i) => [cs[((Math.floor((i - off) / 3) % cs.length) + cs.length) % cs.length], 1]);
+  } else px = leds.map(() => [hex(seqT || audio ? shown : colour()), 1]);
+  leds.forEach((e, i) => { e.style.background = px[i][0]; e.style.opacity = k * px[i][1]; });
 }
 requestAnimationFrame(preview);
 render(); go('music');
