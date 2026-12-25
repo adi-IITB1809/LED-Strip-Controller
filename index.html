@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<!-- Controller for LEDDMX-03 Bluetooth strips (the ones used with the LED LAMP app).
+     Command bytes come from these community projects: user154lt/LEDDMX-00, XTimt/LEDDMX,
+     heditrigui/wall-led (MIT) and PUMPKIN97-svg/leddmx-ble-homeassistant (MIT, effect names). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LED strip controller</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b1518">
+<style>
+:root{color-scheme:dark;--bg:#1b1518;--panel:#272023;--line:#43383d;--ink:#fbf3ee;--dim:#c3b4b1;--live:#ff7a4d;--bad:#ffab9c}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Roboto,system-ui,sans-serif;overflow-x:clip;padding-bottom:88px}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px}
+header>div,main{max-width:680px;margin:auto}
+.top{display:flex;align-items:center;gap:10px}
+.top>div{flex:1}
+h1{font-size:19px;line-height:1.2;margin:0}
+h2{font-size:22px;line-height:1.2;margin:0 0 4px}
+h3{font-size:17px;margin:26px 0 8px}
+p{margin:0 0 12px;color:var(--dim)}
+h1,#status{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status{font-size:14px;color:var(--dim)}
+.top button{padding-inline:12px}
+#strip{display:flex;gap:4px;margin:14px auto 4px;padding:9px 8px;background:#0d0a0b;border-radius:8px}
+#strip i{flex:1;height:18px;border-radius:4px;background:#222}
+main{padding:20px 16px}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer}
+button.main,button[aria-pressed=true]{background:var(--ink);color:#1b1518;border-color:var(--ink);font-weight:600}
+button:disabled{opacity:.45}
+:focus-visible{outline:3px solid var(--live);outline-offset:2px}
+input[type=text],input[type=search],input[type=number],input[type=time],select{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+input[type=color]{width:52px;height:44px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+input[type=range]{width:100%;height:44px;accent-color:var(--ink);margin:0}
+#hue,#sat{appearance:none;height:40px;border-radius:10px;margin-bottom:12px}
+#hue{background:linear-gradient(90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red)}
+#sat{background:linear-gradient(90deg,#fff,var(--pure,red))}
+#hue::-webkit-slider-thumb,#sat::-webkit-slider-thumb{appearance:none;width:22px;height:48px;border-radius:8px;background:#fff;border:3px solid #1b1518;box-shadow:0 0 0 1px #fff}
+label.row{display:flex;justify-content:space-between;margin-top:12px}
+output{font-variant-numeric:tabular-nums;color:var(--dim)}
+.wrap{display:flex;flex-wrap:wrap;gap:8px}
+.sw{width:46px;height:46px;min-height:0;padding:0;border-radius:50%}
+.list{display:grid;gap:8px;margin:12px 0}
+.item{display:flex;gap:8px;align-items:center}
+.item>button:first-child{flex:1;text-align:left}
+.step{display:grid;grid-template-columns:52px 1fr 1fr 44px;gap:8px;align-items:end}
+.step span{font-size:13px;color:var(--dim);display:block}
+.x{padding:0;width:44px}
+.note{background:var(--panel);border-radius:10px;padding:12px 14px;color:var(--ink)}
+#warn{color:var(--bad)}
+nav{position:fixed;inset:auto 0 0;background:var(--panel);border-top:1px solid var(--line);z-index:2}
+nav div{display:grid;grid-template-columns:repeat(6,1fr);max-width:680px;margin:auto}
+nav button{border:0;border-radius:0;min-height:60px;padding:4px 0;font-size:13px;background:none}
+nav button[aria-pressed=true]{background:var(--ink)}
+.chips i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-left:3px;vertical-align:-1px;border:1px solid #1b1518}
+small{font-size:14px;opacity:.85}
+.item>button b{pointer-events:none}
+pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size:13px;min-height:60px;max-height:260px}
+</style>
+</head>
+<body>
+<header><div>
+  <div class="top">
+    <div><h1>LED controller</h1><span id="status" role="status">Not connected</span></div>
+    <button id="connect" class="main">Connect</button>
+    <button id="power" aria-pressed="false">Power</button>
+  </div>
+  <div id="strip" aria-hidden="true"></div>
+</div></header>
+
+<main>
+<p id="warn" class="note" role="alert" hidden></p>
+
+<section id="p-colour">
+  <h2>Colour</h2>
+  <label class="row" for="hue">Hue</label><input id="hue" type="range" min="0" max="359">
+  <label class="row" for="sat">Saturation</label><input id="sat" type="range" min="0" max="100">
+  <label class="row" for="bri">Brightness <output id="briOut"></output></label><input id="bri" type="range" min="1" max="100">
+  <h3>Quick colours</h3>
+  <div id="swatches" class="wrap"></div>
+  <h3>My colours</h3>
+  <div id="mine" class="wrap"></div>
+  <p style="margin-top:12px"><button id="saveColour">Save this colour</button> <button id="clearColours">Remove last</button></p>
+</section>
+
+<section id="p-effects" hidden>
+  <h2>Built-in effects</h2>
+  <p>These run on the strip itself, so they keep going with your phone locked. The preview above is approximate.</p>
+  <label class="row" for="speed">Speed <output id="speedOut"></output></label><input id="speed" type="range" min="1" max="100">
+  <div class="wrap"><button id="prev">Previous</button><button id="next">Next</button><button id="auto">Auto cycle</button><button id="favOnly" aria-pressed="false">Favourites</button></div>
+  <label class="row" for="find">Search</label><input id="find" type="search" placeholder="curtain, red, backward">
+  <div id="fx" class="list"></div>
+</section>
+
+<section id="p-create" hidden>
+  <h2>Create</h2>
+  <div class="wrap"><button id="tabMove" aria-pressed="true">Moving pattern</button><button id="tabSeq" aria-pressed="false">Timed sequence</button></div>
+  <div id="moveBox">
+    <p style="margin-top:14px">Choose colours and a motion. The strip stores and runs the pattern itself.</p>
+    <div id="moveColours" class="wrap"></div>
+    <p style="margin-top:12px"><button id="addColour">Add colour</button> <button id="dropColour">Remove last</button></p>
+    <h3>Motion</h3>
+    <p>The strip only names these by code, so try each one to see what it does.</p>
+    <div id="modes" class="wrap"></div>
+    <h3>Direction</h3>
+    <div class="wrap"><button id="fwd">Forward</button><button id="back">Backward</button></div>
+    <p style="margin-top:20px"><button id="sendMove" class="main">Run this pattern</button></p>
+  </div>
+  <div id="seqBox" hidden>
+    <p style="margin-top:14px">The whole strip changes colour step by step. Your phone sends each change, so keep this page open.</p>
+    <div class="wrap" id="seqPresets"></div>
+    <div id="steps" class="list"></div>
+    <div class="wrap"><button id="addStep">Add step</button><button id="playSeq" class="main">Play</button></div>
+  </div>
+</section>
+
+<section id="p-music" hidden>
+  <h2>Music shows</h2>
+  <p>Your phone listens and drives the strip in time with the song. Sound stays on the phone and is never recorded.</p>
+  <p><button id="mic" class="main">Start listening</button></p>
+  <p id="heard" class="note">Tap Start listening, then play something with a clear beat.</p>
+  <div id="shows" class="list"></div>
+  <h3>Colours</h3>
+  <div id="pals" class="wrap"></div>
+  <label class="row" for="sens">Beat sensitivity <output id="sensOut"></output></label><input id="sens" type="range" min="1" max="100">
+  <h3>Strip's own microphone</h3>
+  <p>The basic modes built into the controller. These work without the phone.</p>
+  <div class="wrap" id="eq"></div>
+</section>
+
+<section id="p-scenes" hidden>
+  <h2>Scenes</h2>
+  <p>Saves the current colour, effect, pattern or sequence with its brightness and speed.</p>
+  <label class="row" for="sceneName">Scene name</label><input id="sceneName" type="text" maxlength="40" placeholder="Movie night">
+  <p style="margin-top:10px"><button id="saveScene" class="main">Save scene</button></p>
+  <div id="scenes" class="list"></div>
+  <h3>Sleep timer</h3>
+  <p>Fades out, then switches the strip off. Keep this page open.</p>
+  <div class="wrap" id="sleep"></div>
+  <p id="sleepOut" style="margin-top:10px"></p>
+  <h3>Start a scene at a set time</h3>
+  <p>Works daily while this page is open and connected.</p>
+  <label class="row" for="alTime">Time</label><input id="alTime" type="time">
+  <label class="row" for="alScene">Scene</label><select id="alScene"></select>
+  <p style="margin-top:10px"><button id="addAlarm">Add</button></p>
+  <div id="alarms" class="list"></div>
+</section>
+
+<section id="p-setup" hidden>
+  <h2>Set up your strip</h2>
+  <h3>Does Power work?</h3>
+  <p>Controllers use different power commands. If the Power button does nothing, choose another and try again.</p>
+  <div class="wrap" id="powers"></div>
+  <h3>Are the colours right?</h3>
+  <p id="orderText">Run this if red, green and blue come out swapped.</p>
+  <div class="wrap" id="orderBtns"></div>
+  <h3>Unlock message</h3>
+  <p>Some strips ignore commands until they get this message after connecting. It also sets the strip's clock.</p>
+  <button id="login" aria-pressed="true">Send when connecting</button>
+  <h3>Response speed</h3>
+  <p>Lower reacts faster to music. Raise it if the strip lags, stutters or disconnects.</p>
+  <label class="row" for="gap">Time between commands <output id="gapOut"></output></label><input id="gap" type="range" min="15" max="150" step="5">
+  <h3>Commands sent</h3>
+  <pre id="log">Nothing sent yet</pre>
+</section>
+</main>
+
+<nav aria-label="Sections"><div id="nav"></div></nav>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const EFFECTS = ["Forward dreaming", "Backward dreaming", "Forward 7 colours", "Backward 7 colours", "Forward red/green/blue", "Backward red/green/blue", "Forward yellow/cyan/violet", "Backward yellow/cyan/violet", "Forward 6 colours red", "Backward 6 colours red", "Forward 6 colours green", "Backward 6 colours green", "Forward 6 colours blue", "Backward 6 colours blue", "Forward 6 colours cyan", "Backward 6 colours cyan", "Forward 6 colours yellow", "Backward 6 colours yellow", "Forward 6 colours violet", "Backward 6 colours violet", "Forward 6 colours white", "Backward 6 colours white", "Forward trailing 7 colours", "Backward trailing 7 colours", "Forward trailing red", "Backward trailing red", "Forward trailing green", "Backward trailing green", "Forward trailing blue", "Backward trailing blue", "Forward trailing yellow", "Backward trailing yellow", "Forward trailing cyan", "Backward trailing cyan", "Forward trailing violet", "Backward trailing violet", "Forward trailing white", "Backward trailing white", "Forward streaming 7 colours", "Backward streaming 7 colours", "Forward streaming red/green/blue", "Backward streaming red/green/blue", "Forward streaming yellow/cyan/violet", "Backward streaming yellow/cyan/violet", "Forward streaming red/green", "Backward streaming red/green", "Forward streaming green/blue", "Backward streaming green/blue", "Forward streaming yellow/blue", "Backward streaming yellow/blue", "Forward streaming yellow/cyan", "Backward streaming yellow/cyan", "Forward streaming cyan/violet", "Backward streaming cyan/violet", "Forward streaming black/white", "Backward streaming black/white", "Open curtain 7 colours", "Close curtain 7 colours", "Open curtain red/green/blue", "Close curtain red/green/blue", "Open curtain yellow/cyan/violet", "Close curtain yellow/cyan/violet", "Forward follow spot 7 colours", "Backward follow spot 7 colours", "Forward follow spot red/green/blue", "Backward follow spot red/green/blue", "Forward follow spot yellow/cyan/violet", "Backward follow spot yellow/cyan/violet", "Forward flutter 7 colours", "Backward flutter 7 colours", "Forward flutter red/green/blue", "Backward flutter red/green/blue", "Forward flutter yellow/cyan/violet", "Backward flutter yellow/cyan/violet", "Hop 7 colours", "Hop red/green/blue", "Hop red/green/blue", "Strobe 7 colours", "Strobe red/green/blue", "Strobe yellow/cyan/violet", "Gradual 7 colours", "Gradual red/yellow", "Gradual red/violet", "Gradual green/cyan", "Gradual green/yellow", "Gradual blue/violet", "Close curtain red", "Close curtain green", "Close curtain blue", "Close curtain yellow", "Close curtain cyan", "Close curtain violet", "Close curtain white", "Open curtain red", "Open curtain green", "Open curtain blue", "Open curtain yellow", "Open curtain cyan", "Open curtain violet", "Open curtain white", "Horse race red", "Horse race green", "Horse race blue", "Horse race yellow", "Horse race cyan", "Horse race violet", "Horse race white", "Forward run red", "Backward run red", "Forward run green", "Backward run green", "Forward run blue", "Backward run blue", "Forward run yellow", "Backward run yellow", "Forward run cyan", "Backward run cyan", "Forward run violet", "Backward run violet", "Forward run white", "Backward run white", "Forward run 7 colours", "Backward run 7 colours", "Forward run red/green/blue", "Backward run red/green/blue", "Forward run yellow/cyan/violet", "Backward run yellow/cyan/violet", "Forward run blue/yellow/violet", "Forward run green/blue/yellow", "Backward run blue/yellow/violet", "Forward run red/on/white", "Backward run red/on/white", "Forward run green on red", "Backward run green on red", "Forward run blue on green", "Backward run blue on green", "Forward run yellow on blue", "Backward run yellow on blue", "Forward run cyan on yellow", "Backward run cyan on yellow", "Forward run violet on cyan", "Backward run violet on cyan", "Forward run white on violet", "Backward run white on violet", "Forward run white on red", "Backward run white on red", "Forward run 7 colours on red", "Backward run 7 colours on red", "Forward run 7 colours on green", "Backward run 7 colours on green", "Forward run 7 colours on blue", "Backward run 7 colours on blue", "Forward run 7 colours on yellow", "Backward run 7 colours on yellow", "Forward run 7 colours on cyan", "Backward run 7 colours on cyan", "Forward run 7 colours on violet", "Backward run 7 colours on violet", "Forward run 7 colours on white", "Backward run 7 colours on white", "Forward flow white red white", "Backward flow white red white", "Forward flow white green white", "Backward flow white green white", "Forward flow white blue white", "Backward flow white blue white", "Forward flow white yellow white", "Backward flow white yellow white", "Forward flow white cyan white", "Backward flow white cyan white", "Forward flow white violet white", "Backward flow white violet white", "Forward flow red white red", "Backward flow red white red", "Forward flow green white green", "Backward flow green white green", "Forward flow blue white blue", "Backward flow blue white blue", "Forward flow yellow white yellow", "Backward flow yellow white yellow", "Forward flow cyan white cyan", "Backward flow cyan white cyan", "Forward flow violet white violet", "Backward flow violet white violet", "Forward run green on blue", "Backward run green on blue", "Forward run green on red", "Backward run green on red", "Forward run red on blue", "Backward run red on blue", "Forward run cyan on yellow", "Backward run cyan on yellow", "Forward run yellow on violet", "Backward run yellow on violet", "Forward run white on yellow", "Backward run white on yellow", "Forward run yellow on white", "Backward run yellow on white", "Forward swab 7 colours", "Backward swab 7 colours", "Forward swab red green blue", "Backward swab red green blue", "Forward swab yellow cyan violet", "Backward swab yellow cyan violet", "Open curtain swab 7 colours", "Close curtain swab 7 colours", "Open curtain swab red green blue", "Close curtain swab red green blue", "Open curtain swab yellow cyan violet", "Close curtain swab yellow cyan violet"];
+const MODES = ['GD', 'FD', 'FW', 'FS', 'AC', 'PU', 'FL', 'HO']; // AC (4) means off
+const SERVICE = 0xffe0, CHAR = 0xffe1, FF = 0xff;
+
+/* ---------- saved state ---------- */
+const S = {
+  hue: 18, sat: 85, bri: 70, speed: 50, on: true, look: { type: 'solid' }, mine: [], favs: [], scenes: [], alarms: [],
+  move: { colours: ['#ff3b1f', '#ffb000', '#0066ff'], mode: 2, forward: true },
+  steps: [{ c: '#ff3b1f', hold: 1, fade: 2 }, { c: '#7a00ff', hold: 1, fade: 2 }],
+  show: 'dj', pal: 'Neon', gap: 40, sens: 55, power: 0, order: [0, 1, 2], login: true,
+};
+try { Object.assign(S, JSON.parse(localStorage.getItem('led') || '{}')); } catch {}
+let saveT;
+const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('led', JSON.stringify(S)); } catch {} }, 250); };
+
+/* ---------- colour helpers ---------- */
+const hsv = (h, s, v = 1) => [5, 3, 1].map(n => { const k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))); });
+const hex = c => '#' + c.map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const toHS = ([r, g, b]) => {
+  const M = Math.max(r, g, b), d = M - Math.min(r, g, b);
+  const h = !d ? 0 : M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [Math.round(h * 60) % 360, M ? Math.round(d / M * 100) : 0];
+};
+const colour = () => hsv(S.hue, S.sat / 100);
+
+/* ---------- commands: every one is 9 bytes ---------- */
+const drop = key => { const i = queue.findIndex(q => q.key === key); if (i >= 0) queue.splice(i, 1); };
+const cmd = {
+  power: on => [[0x7b, FF, 4, on ? 1 : 0, FF, FF, FF, FF, 0xbf], [0x7b, 0, 4, on ? 1 : 0, 0, 0, FF, 0, 0xbf], [0x7b, FF, 4, on ? 3 : 2, FF, FF, FF, FF, 0xbf]][S.power],
+  rawColour: b => [0x7b, FF, 7, ...b, 0, FF, 0xbf],
+  colour: c => cmd.rawColour(S.order.map(i => clamp(Math.round(c[i]), 0, 255))),
+  bright: p => [0x7b, FF, 1, Math.floor(p * 32 / 100), p, 0, FF, FF, 0xbf],
+  speed: p => [0x7b, FF, 2, p, FF, 0, FF, FF, 0xbf],
+  effect: n => [0x7b, FF, 3, n, FF, FF, FF, FF, 0xbf],
+  listColour: (c, i, n) => [0x7b, i, 0x0e, 0xfd, ...S.order.map(k => c[k]), n, 0xbf],
+  mode: m => [0x7b, FF, 0x13, m, FF, FF, FF, FF, 0xbf],
+  dir: f => [0x7b, FF, 0x0d, f ? 0 : 1, FF, FF, FF, FF, 0xbf],
+  mic: m => [0x7b, FF, 0x0b, m, m ? 1 : 0, FF, FF, FF, 0xbf],
+  login: () => { const d = new Date(); return [0x2a, 2, 0xa1, 0x23, 0x45, 0x67, ((d.getDay() || 7) << 5 | d.getHours()) & FF, d.getMinutes(), 0xaf]; },
+};
+
+/* ---------- Bluetooth ---------- */
+let device = null, chr = null, busy = false, wanted = false;
+const queue = [], log = [];
+const status = t => { $('status').textContent = t; $('connect').textContent = chr ? 'Disconnect' : wanted ? 'Cancel' : 'Connect'; };
+const warn = t => { $('warn').textContent = t || ''; $('warn').hidden = !t; };
+// A newer command with the same key replaces one still waiting, so sliders never build up a backlog.
+function send(bytes, key) {
+  if (!chr) return;
+  const old = key && queue.find(q => q.key === key);
+  if (old) old.bytes = bytes; else queue.push({ bytes, key });
+  pump();
+}
+async function pump() {
+  if (busy) return;
+  busy = true;
+  while (queue.length && chr) {
+    const { bytes } = queue.shift(), data = new Uint8Array(bytes);
+    try {
+      if (chr.properties.writeWithoutResponse) await chr.writeValueWithoutResponse(data); else await chr.writeValueWithResponse(data);
+      log.unshift(new Date().toLocaleTimeString() + '  ' + bytes.map(b => b.toString(16).padStart(2, '0')).join(' '));
+      log.length = Math.min(log.length, 60);
+      if (!$('p-setup').hidden) $('log').textContent = log.join('\n');
+    } catch (e) { warn('A command failed: ' + e.message); }
+    await new Promise(r => setTimeout(r, S.gap));
+  }
+  busy = false;
+}
+const onWindows = /Windows/.test(navigator.userAgent);
+async function open() {
+  // Some computers connect but never open the strip's control channel, so don't wait for ever.
+  let timer;
+  const link = (async () => (await (await device.gatt.connect()).getPrimaryService(SERVICE)).getCharacteristic(CHAR))();
+  link.catch(() => {});
+  let c;
+  try { c = await Promise.race([link, new Promise((_, no) => { timer = setTimeout(() => no(new Error('no answer after 15 seconds')), 15000); })]); }
+  catch (e) { device.gatt.disconnect(); throw e; }
+  finally { clearTimeout(timer); }
+  if (!wanted) { device.gatt.disconnect(); return; }
+  queue.length = 0; chr = c; warn(''); status((device.name || "Strip").replace("LEDDMX-03-", "Strip ") + " connected");
+  if (S.login) send(cmd.login());
+}
+async function lost() {
+  if (!chr) return; // still connecting, or disconnected on purpose
+  chr = null; queue.length = 0;
+  if (!wanted) { status('Not connected'); return; }
+  for (let i = 0; i < 5 && wanted && !chr; i++) {
+    status('Reconnecting…');
+    await new Promise(r => setTimeout(r, 1000 * 2 ** i));
+    if (!wanted) return;
+    try { await open(); } catch {}
+  }
+  if (!chr && wanted) { wanted = false; status('Not connected'); warn('Lost the strip. Check that it has power, then tap Connect.'); }
+}
+$('connect').onclick = async () => {
+  if (chr || wanted) { wanted = false; stopAll(); chr = null; queue.length = 0; if (device) device.gatt.disconnect(); status('Not connected'); return; }
+  if (!navigator.bluetooth) {
+    warn(window.isSecureContext ? "This browser can't use Bluetooth. Open this page in Chrome on Android." : "Chrome blocks Bluetooth on this address. The page needs to open from an https:// link.");
+    return;
+  }
+  try {
+    const d = await navigator.bluetooth.requestDevice({ filters: ['LEDDMX', 'LED DMX', 'LED-DMX'].map(namePrefix => ({ namePrefix })), optionalServices: [SERVICE] });
+    if (d !== device) { device = d; d.addEventListener('gattserverdisconnected', lost); }
+    wanted = true; status('Connecting…'); warn('');
+    await open();
+  } catch (e) {
+    const cancelled = device && !wanted && e.name !== 'NotFoundError';
+    wanted = false; chr = null; status('Not connected');
+    if (cancelled) return;
+    if (e.name !== 'NotFoundError') warn("Couldn't connect. " + (onWindows ? "Windows may be blocking the strip's control channel. Use this page in Chrome on your Android phone instead." : 'Close the LED LAMP app fully, unplug the strip for 10 seconds, then try again.') + ' (' + e.message + ')');
+    else if (!/cancel/i.test(e.message)) warn('No strip found. Turn on Bluetooth and check that the strip has power.');
+  }
+};
+
+/* ---------- looks ---------- */
+let seqT = 0, audio = null, sleepT = 0, shown = [0, 0, 0], dimBy = 1, liveFx = 0, liveLvl = 1, liveSpeed = 0;
+let lock = null;
+async function awake(on) {
+  try { if (on && !lock) lock = await navigator.wakeLock.request('screen'); else if (!on && lock) { await lock.release(); lock = null; } } catch {}
+}
+const running = () => seqT || audio || sleepT || S.alarms.length;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { lock = null; if (running()) awake(true); } });
+function stopLive() {
+  clearInterval(seqT); seqT = 0; $('playSeq').textContent = 'Play';
+  if (audio) { audio.stream.getTracks().forEach(t => t.stop()); audio.ctx.close(); clearInterval(audio.t); audio = null; liveFx = 0; liveLvl = 1; liveSpeed = 0; setBright(); send(cmd.speed(S.speed), 'speed'); $('mic').textContent = 'Start listening'; $('heard').textContent = 'Stopped.'; }
+  if (!running()) awake(false);
+}
+function stopSleep() { clearInterval(sleepT); sleepT = 0; dimBy = 1; $('sleepOut').textContent = ''; }
+function stopAll() { stopLive(); stopSleep(); awake(false); }
+function show(c) { shown = c; liveFx = 0; drop('effect'); send(cmd.colour(c), 'colour'); }
+function ensureOn() { if (!S.on) { S.on = true; send(cmd.power(true), 'power'); $('power').setAttribute('aria-pressed', true); } }
+function apply(look) {
+  stopLive(); ensureOn(); S.look = look;
+  if (look.type === 'solid') show(colour());
+  if (look.type === 'effect') { send(cmd.effect(look.n), 'effect'); send(cmd.speed(S.speed), 'speed'); }
+  if (look.type === 'move') {
+    S.move = structuredClone(look.move);
+    const m = S.move;
+    m.colours.forEach((c, i) => send(cmd.listColour(rgb(c), i + 1, m.colours.length)));
+    send(cmd.mode(m.mode)); send(cmd.dir(m.forward)); send(cmd.speed(S.speed), 'speed');
+  }
+  if (look.type === 'seq') { S.steps = structuredClone(look.steps); playSeq(); }
+  render(); save();
+}
+function playSeq() {
+  const steps = S.steps, len = steps.map(s => s.hold + s.fade), total = len.reduce((a, b) => a + b, 0), t0 = performance.now();
+  let last = '';
+  const tick = () => {
+    let t = (performance.now() - t0) / 1000 % total, i = 0;
+    while (i < steps.length - 1 && t >= len[i]) t -= len[i++];
+    const a = rgb(steps[i].c), b = rgb(steps[(i + 1) % steps.length].c), k = t < steps[i].hold || !steps[i].fade ? 0 : (t - steps[i].hold) / steps[i].fade;
+    const c = a.map((v, j) => Math.round(v + (b[j] - v) * k)), h = hex(c);
+    if (h !== last) { last = h; show(c); }
+  };
+  tick(); seqT = setInterval(tick, 80); $('playSeq').textContent = 'Stop'; awake(true);
+}
+
+/* ---------- music ----------
+   Movement comes from the strip's own patterns, which exist in seven colours in the order below.
+   A straight line suits three kinds: curtains (from the middle outwards, or ends inwards), runs and comets. */
+const PURE = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 190, 0], [0, 255, 255], [160, 0, 255], [255, 255, 255]];
+const PALS = { Neon: [5, 4, 0], Fire: [0, 3], Ocean: [2, 4], Club: [2, 5, 0], Ice: [4, 6, 2], Jungle: [1, 3, 4], Rainbow: [0, 3, 1, 4, 2, 5] };
+const FX = { open: i => 94 + i, close: i => 87 + i, run: (i, back) => 108 + 2 * i + back, comet: (i, back) => 25 + 2 * i + back };
+const fx = (n, restart) => { if (n !== liveFx || restart) { liveFx = n; drop('colour'); send(cmd.effect(n), 'effect'); } };
+const level = v => { v = clamp(v, .04, 1); if (Math.abs(v - liveLvl) > .04 || (v === 1 && liveLvl !== 1)) { liveLvl = v; setBright(); } };
+const pace = v => { v = clamp(Math.round(v / 5) * 5, 5, 100); if (v !== liveSpeed) { liveSpeed = v; send(cmd.speed(v), 'speed'); } };
+const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+
+// Turns the sound spectrum into musical events. No page or Bluetooth access, so it can be tested alone.
+function makeEar() {
+  let peak = .15, prev = 0, fluxAvg = .01, fast = 0, slow = 0, hit = 0, lastBeat = -1e9, calmFrom = 0, n = 0, bpm = 0, gaps = [], calm = true, tone = .5, last = 0;
+  return ({ bass, mid, high }, now, sens) => {
+    const dt = clamp((now - (last || now - 40)) / 1000, .01, .25); last = now;
+    const all = (bass + mid + high) / 3, ease = tau => 1 - Math.exp(-dt / tau);
+    peak = Math.max(bass, peak * Math.exp(-dt / 12), .12);
+    const b = bass / peak, flux = Math.max(0, bass - prev);
+    const quiet = all < .04;
+    const beat = !quiet && b > .55 && flux > .015 && flux > fluxAvg * (4.2 - sens / 33) && now - lastBeat > 300;
+    fluxAvg += (flux - fluxAvg) * ease(1.2); prev += (bass - prev) * ease(.03);
+    fast += (all - fast) * ease(.5); slow += (all - slow) * ease(slow ? 9 : .5);
+    let dropped = false;
+    if (beat) {
+      dropped = calm && n > 8 && now - calmFrom > 1800;
+      const gap = now - lastBeat;
+      if (gap < 1500) { gaps = [...gaps, gap].slice(-9); let v = 60000 / [...gaps].sort((x, y) => x - y)[gaps.length >> 1]; while (v < 75) v *= 2; while (v > 170) v /= 2; bpm = Math.round(v); }
+      lastBeat = now; n++; hit = 1;
+    } else hit *= Math.exp(-dt / .22);
+    const isCalm = quiet || now - lastBeat > 1700 || (!beat && fast < slow * .62);
+    if (isCalm && !calm) calmFrom = now;
+    calm = isCalm;
+    if (mid + high > .05) tone += (high / (mid + high) - tone) * ease(.35);
+    return { bass: b, mid, high, all, hit, beat, n, bpm, quiet, calm, drop: dropped, peak: !calm && fast > slow * 1.08, tone, loud: clamp(all / Math.max(slow * 1.5, .08), 0, 1), dt };
+  };
+}
+
+let phase = 0, burst = 0;
+const at = (pal, i) => pal[((i % pal.length) + pal.length) % pal.length];
+const tempo = m => clamp(((m.bpm || 110) - 60) * .85, 20, 95);
+// Slow blend between theme colours, breathing with the volume. Used whenever a song goes quiet.
+function drift(m, pal) {
+  phase += m.dt * (.12 + m.loud * .15); level(1);
+  const i = Math.floor(phase);
+  show(mix(PURE[at(pal, i)], PURE[at(pal, i + 1)], phase - i).map(v => v * (m.quiet ? .12 : .25 + .6 * m.loud)));
+}
+const SHOWS = {
+  dj: ['Auto DJ', 'Reads the song. Glides when calm, runs with the beat, bursts on the drop.', (m, pal, now) => {
+    if (m.drop) burst = now + 2600;
+    if (now < burst) { pace(100); level(1); if (m.drop || m.beat) fx(FX.open(m.drop ? 6 : at(pal, m.n)), true); return; }
+    if (m.calm) return drift(m, pal);
+    const part = Math.floor(m.n / 16) % 4, bar = Math.floor(m.n / 4);
+    pace(tempo(m) + (m.peak ? 20 : 0)); level(.35 + .65 * m.hit);
+    if (part === 0) fx(FX.comet(at(pal, bar), bar % 2));
+    if (part === 1) { if (m.beat && m.n % 2 === 0) fx((m.n % 4 ? FX.close : FX.open)(at(pal, bar)), true); }
+    if (part === 2) fx(FX.run(at(pal, bar), (m.n >> 1) % 2));
+    if (part === 3) { level(1); show(PURE[at(pal, m.n)].map(v => v * (.12 + .88 * m.hit))); }
+  }],
+  burst: ['Centre burst', 'Every beat opens from the middle of the ceiling out to both ends.', (m, pal) => {
+    if (m.calm) return drift(m, pal);
+    pace(tempo(m) + 25); level(.3 + .7 * m.hit); if (m.beat) fx(FX.open(at(pal, m.n)), true);
+  }],
+  tide: ['In and out', 'Opens from the middle on one beat, closes back in on the next.', (m, pal) => {
+    if (m.calm) return drift(m, pal);
+    pace(tempo(m) + 15); level(.4 + .6 * m.hit); if (m.beat) fx((m.n % 2 ? FX.open : FX.close)(at(pal, m.n >> 1)), true);
+  }],
+  bounce: ['Ping-pong', 'Light runs one way along the wall, then turns around on the beat.', (m, pal) => {
+    if (m.calm) return drift(m, pal);
+    pace(tempo(m) + 10); level(.4 + .6 * m.hit); if (m.beat && m.n % 2 === 0) fx(FX.run(at(pal, m.n >> 2), (m.n >> 1) % 2), true);
+  }],
+  comet: ['Comet chase', 'A glowing tail that speeds up as the song gets louder.', (m, pal) => {
+    pace(m.quiet ? 10 : 20 + 75 * m.loud); level(m.quiet ? .15 : .3 + .7 * Math.max(m.hit, m.loud * .7)); fx(FX.comet(at(pal, m.n >> 3), 0));
+  }],
+  punch: ['Bass punch', 'The whole line hits a new colour on each kick, then fades.', (m, pal) => {
+    level(1); show(PURE[at(pal, m.n)].map(v => v * (.05 + .95 * m.hit)));
+  }],
+  melody: ['Melody glow', 'Colour follows the tune, from low notes to high. Good for vocals.', (m, pal) => {
+    const x = clamp(m.tone * 1.6, 0, .999) * (pal.length - 1), i = Math.floor(x);
+    level(1); show(mix(PURE[pal[i]], PURE[pal[Math.min(i + 1, pal.length - 1)]], x - i).map(v => v * (m.quiet ? .08 : .15 + .85 * m.loud)));
+  }],
+  drift: ['Slow drift', 'Soft blends that breathe with the volume. For calm songs.', drift],
+};
+async function startMic() {
+  if (audio) { apply({ type: 'solid' }); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+  catch { warn('The microphone is blocked. Allow it for this page in Chrome to use music shows.'); return; }
+  stopLive(); ensureOn(); warn(''); S.look = { type: 'solid' }; send(cmd.mic(0), 'mic'); press('eq', 'i', 0);
+  const ctx = new AudioContext(), an = ctx.createAnalyser();
+  an.fftSize = 1024; an.smoothingTimeConstant = 0; an.minDecibels = -85; an.maxDecibels = -20;
+  ctx.createMediaStreamSource(stream).connect(an); await ctx.resume();
+  const f = new Uint8Array(an.frequencyBinCount), hz = ctx.sampleRate / an.fftSize, ear = makeEar();
+  const band = (lo, hi) => { let s = 0, n = 0; for (let i = Math.max(1, Math.floor(lo / hz)); i <= hi / hz && i < f.length; i++) { s += f[i]; n++; } return n ? s / n / 255 : 0; };
+  let said = 0; burst = 0;
+  const tick = () => {
+    const now = performance.now();
+    an.getByteFrequencyData(f);
+    const m = ear({ bass: band(40, 160), mid: band(250, 2000), high: band(2500, 9000) }, now, S.sens);
+    SHOWS[S.show][2](m, PALS[S.pal], now);
+    if (now - said > 300) { said = now; $('heard').textContent = (chr ? '' : 'Strip not connected. ') + (m.quiet ? 'Listening. Nothing loud enough yet.' : (now < burst ? 'Drop!' : m.calm ? 'Calm part' : m.peak ? 'High energy' : 'Steady beat') + (m.bpm ? ', about ' + m.bpm + ' BPM' : '')); }
+  };
+  audio = { stream, ctx, t: setInterval(tick, 40) }; $('mic').textContent = 'Stop listening'; awake(true);
+}
+const setBright = () => send(cmd.bright(Math.max(1, Math.round(S.bri * dimBy * (audio ? liveLvl : 1)))), 'bright');
+
+/* ---------- interface ---------- */
+const TABS = ['music', 'colour', 'effects', 'create', 'scenes', 'setup'];
+$('nav').innerHTML = TABS.map(t => `<button data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('');
+const go = t => {
+  TABS.forEach(x => $('p-' + x).hidden = x !== t);
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
+  if (t === 'setup' && log.length) $('log').textContent = log.join('\n');
+  scrollTo(0, 0);
+};
+$('nav').onclick = e => e.target.dataset.t && go(e.target.dataset.t);
+
+const QUICK = ['#ff0000', '#ff5a00', '#ffb000', '#00ff00', '#00ffa0', '#00c8ff', '#0000ff', '#7a00ff', '#ff00a0', '#ffffff', '#ffb46b', '#ff7a2a'];
+const NAMES = ['Red', 'Orange', 'Amber', 'Green', 'Mint', 'Sky', 'Blue', 'Violet', 'Pink', 'White', 'Warm white', 'Candle'];
+const SEQ = {
+  Breathing: [['#ff5a00', 0, 2.5], ['#200b00', .3, 2.5]],
+  Sunset: [['#ff7a2a', 4, 8], ['#ff2a3a', 4, 8], ['#7a1aa0', 4, 8]],
+  Ocean: [['#0030ff', 1, 4], ['#00c8ff', 1, 4], ['#00ffa0', .5, 4]],
+  Rainbow: [['#ff0000', 0, 2], ['#ffff00', 0, 2], ['#00ff00', 0, 2], ['#00ffff', 0, 2], ['#0000ff', 0, 2], ['#ff00ff', 0, 2]],
+  Party: [['#ff0060', .5, 0], ['#00c8ff', .5, 0], ['#ffb000', .5, 0], ['#7a00ff', .5, 0]],
+};
+const dot = (c, name) => `<button class="sw" data-c="${esc(c)}" aria-label="${esc(name)}" style="background:${esc(c)}"></button>`;
+const pick = c => { [S.hue, S.sat] = toHS(rgb(c)); apply({ type: 'solid' }); };
+$('swatches').innerHTML = QUICK.map((c, i) => dot(c, NAMES[i])).join('');
+$('swatches').onclick = $('mine').onclick = e => e.target.dataset.c && pick(e.target.dataset.c);
+$('seqPresets').innerHTML = Object.keys(SEQ).map(k => `<button data-k="${k}">${k}</button>`).join('');
+$('shows').innerHTML = Object.entries(SHOWS).map(([k, [n, d]]) => `<div class="item"><button data-k="${k}"><b>${n}</b><br><small>${d}</small></button></div>`).join('');
+$('pals').innerHTML = Object.entries(PALS).map(([k, v]) => `<button data-k="${k}">${k} <span class="chips">${v.map(i => `<i style="background:${hex(PURE[i])}"></i>`).join('')}</span></button>`).join('');
+$('modes').innerHTML = MODES.map((m, i) => i === 4 ? '' : `<button data-i="${i}">${m}</button>`).join('');
+$('eq').innerHTML = [0, 1, 2, 3, 4].map(i => `<button data-i="${i}">${i ? 'Style ' + i : 'Off'}</button>`).join('');
+$('sleep').innerHTML = [5, 15, 30, 60].map(m => `<button data-m="${m}">${m} min</button>`).join('') + '<button data-m="0">Cancel</button>';
+$('powers').innerHTML = [0, 1, 2].map(i => `<button data-i="${i}">Command ${i + 1}</button>`).join('');
+
+let favOnly = false, seqTab = false;
+const press = (id, key, val) => $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === String(val)));
+function drawEffects() {
+  const q = $('find').value.toLowerCase().split(/\s+/).filter(Boolean), cur = S.look.type === 'effect' ? S.look.n : 0;
+  const rows = EFFECTS.map((name, i) => [i + 1, name]).filter(([n, name]) => (!favOnly || S.favs.includes(n)) && q.every(w => (n + ' ' + name).toLowerCase().includes(w)));
+  $('fx').innerHTML = rows.map(([n, name]) => `<div class="item"><button data-n="${n}" aria-pressed="${n === cur}">${n}. ${esc(name)}</button><button data-f="${n}" aria-pressed="${S.favs.includes(n)}">Fav</button></div>`).join('') || `<p>${favOnly ? 'No favourites yet. Tap Fav beside an effect to add it.' : 'No effects match that search.'}</p>`;
+}
+function drawSteps() {
+  $('steps').innerHTML = S.steps.map((s, i) => `<div class="step"><input type="color" id="sc${i}" data-i="${i}" data-k="c" value="${esc(s.c)}" aria-label="Step ${i + 1} colour"><label><span>Hold (s)</span><input type="number" id="sh${i}" data-i="${i}" data-k="hold" min="0" max="600" step="0.1" value="${s.hold}"></label><label><span>Fade (s)</span><input type="number" id="sf${i}" data-i="${i}" data-k="fade" min="0" max="600" step="0.1" value="${s.fade}"></label><button class="x" data-x="${i}" aria-label="Remove step ${i + 1}">×</button></div>`).join('');
+}
+function drawLists() {
+  $('mine').innerHTML = S.mine.map(c => dot(c, 'Saved colour ' + c)).join('') || '<p>Nothing saved yet.</p>';
+  $('moveColours').innerHTML = S.move.colours.map((c, i) => `<input type="color" id="mc${i}" data-i="${i}" value="${esc(c)}" aria-label="Pattern colour ${i + 1}">`).join('');
+  $('scenes').innerHTML = S.scenes.map((s, i) => `<div class="item"><button data-i="${i}">${esc(s.name)}</button><button class="x" data-x="${i}" aria-label="Delete ${esc(s.name)}">×</button></div>`).join('') || '<p>No scenes yet. Set the strip how you like it, then save it here.</p>';
+  $('alScene').innerHTML = S.scenes.map(s => `<option>${esc(s.name)}</option>`).join('');
+  $('addAlarm').disabled = !S.scenes.length;
+  $('alarms').innerHTML = S.alarms.map((a, i) => `<div class="item"><span style="flex:1">${esc(a.time)}, ${esc(a.scene)}</span><button class="x" data-x="${i}" aria-label="Delete ${esc(a.time)}">×</button></div>`).join('');
+}
+function render() {
+  $('hue').value = S.hue; $('sat').value = S.sat; $('bri').value = S.bri; $('speed').value = S.speed; $('sens').value = S.sens;
+  $('briOut').textContent = S.bri + '%'; $('speedOut').textContent = S.speed + '%'; $('sensOut').textContent = S.sens + '%';
+  $('sat').style.setProperty('--pure', hex(hsv(S.hue, 1)));
+  document.documentElement.style.setProperty('--live', hex(colour()));
+  $('power').setAttribute('aria-pressed', S.on); $('login').setAttribute('aria-pressed', S.login);
+  $('auto').setAttribute('aria-pressed', S.look.type === 'effect' && S.look.n === 255);
+  $('fwd').setAttribute('aria-pressed', S.move.forward); $('back').setAttribute('aria-pressed', !S.move.forward);
+  press('modes', 'i', S.move.mode); press('shows', 'k', S.show); press('pals', 'k', S.pal); $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
+  drawEffects(); drawSteps(); drawLists();
+}
+
+$('power').onclick = () => { S.on = !S.on; if (!S.on) stopAll(); send(cmd.power(S.on), 'power'); render(); save(); };
+const drag = () => {
+  S.hue = +$('hue').value; S.sat = +$('sat').value;
+  if (S.look.type !== 'solid' || seqT) apply({ type: 'solid' });
+  else { ensureOn(); if (audio) stopLive(); show(colour()); }
+  $('sat').style.setProperty('--pure', hex(hsv(S.hue, 1))); save();
+};
+$('hue').oninput = $('sat').oninput = drag;
+$('bri').oninput = () => { S.bri = +$('bri').value; $('briOut').textContent = S.bri + '%'; setBright(); save(); };
+$('speed').oninput = () => { S.speed = +$('speed').value; $('speedOut').textContent = S.speed + '%'; send(cmd.speed(S.speed), 'speed'); save(); };
+$('sens').oninput = () => { S.sens = +$('sens').value; $('sensOut').textContent = S.sens + '%'; save(); };
+$('saveColour').onclick = () => { const c = hex(colour()); if (!S.mine.includes(c)) S.mine.push(c); drawLists(); save(); };
+$('clearColours').onclick = () => { S.mine.pop(); drawLists(); save(); };
+
+const jump = d => { const n = S.look.type === 'effect' && S.look.n <= 210 ? S.look.n : d > 0 ? 0 : 1; apply({ type: 'effect', n: (n - 1 + d + 210) % 210 + 1 }); };
+$('prev').onclick = () => jump(-1); $('next').onclick = () => jump(1);
+$('auto').onclick = () => apply({ type: 'effect', n: 255 });
+$('favOnly').onclick = () => { favOnly = !favOnly; $('favOnly').setAttribute('aria-pressed', favOnly); drawEffects(); };
+$('find').oninput = drawEffects;
+$('fx').onclick = e => {
+  const { n, f } = e.target.dataset;
+  if (n) apply({ type: 'effect', n: +n });
+  if (f) { S.favs = S.favs.includes(+f) ? S.favs.filter(x => x !== +f) : [...S.favs, +f]; drawEffects(); save(); }
+};
+
+const flip = seq => { seqTab = seq; $('seqBox').hidden = !seq; $('moveBox').hidden = seq; $('tabSeq').setAttribute('aria-pressed', seq); $('tabMove').setAttribute('aria-pressed', !seq); };
+$('tabMove').onclick = () => flip(false); $('tabSeq').onclick = () => flip(true);
+$('moveColours').onchange = e => { S.move.colours[+e.target.dataset.i] = e.target.value; save(); };
+$('addColour').onclick = () => { if (S.move.colours.length < 7) S.move.colours.push(QUICK[S.move.colours.length]); drawLists(); save(); };
+$('dropColour').onclick = () => { if (S.move.colours.length > 1) S.move.colours.pop(); drawLists(); save(); };
+const runMove = () => apply({ type: 'move', move: structuredClone(S.move) });
+const changed = () => { if (S.look.type === 'move') runMove(); else { render(); save(); } };
+$('modes').onclick = e => { if (e.target.dataset.i) { S.move.mode = +e.target.dataset.i; changed(); } };
+$('fwd').onclick = () => { S.move.forward = true; changed(); }; $('back').onclick = () => { S.move.forward = false; changed(); };
+$('sendMove').onclick = runMove;
+
+// Steps never run faster than every 0.35 s, to stay clear of rapid flashing.
+const safe = s => { if (s.hold + s.fade < .35) s.hold = .35; };
+$('steps').onchange = e => {
+  const { i, k } = e.target.dataset, s = S.steps[+i];
+  if (k === 'c') s.c = e.target.value; else { s[k] = clamp(parseFloat(e.target.value) || 0, 0, 600); safe(s); }
+  if (seqT) apply({ type: 'seq', steps: structuredClone(S.steps) }); else { drawSteps(); save(); }
+};
+$('steps').onclick = e => { const x = e.target.dataset.x; if (x === undefined || S.steps.length < 2) return; S.steps.splice(+x, 1); if (seqT) apply({ type: 'seq', steps: structuredClone(S.steps) }); else { drawSteps(); save(); } };
+$('addStep').onclick = () => { S.steps.push({ c: hex(colour()), hold: 1, fade: 1 }); if (seqT) apply({ type: 'seq', steps: structuredClone(S.steps) }); else { drawSteps(); save(); } };
+$('playSeq').onclick = () => { if (seqT) { stopLive(); S.look = { type: 'solid' }; save(); } else apply({ type: 'seq', steps: structuredClone(S.steps) }); };
+$('seqPresets').onclick = e => { const p = SEQ[e.target.dataset.k]; if (p) apply({ type: 'seq', steps: p.map(([c, hold, fade]) => ({ c, hold, fade })) }); };
+
+$('mic').onclick = startMic;
+$('shows').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.show = b.dataset.k; press('shows', 'k', S.show); save(); if (!audio) startMic(); };
+$('pals').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.pal = b.dataset.k; press('pals', 'k', S.pal); save(); };
+$('gap').oninput = () => { S.gap = +$('gap').value; $('gapOut').textContent = S.gap + ' ms'; save(); };
+$('eq').onclick = e => { if (e.target.dataset.i) { stopLive(); ensureOn(); send(cmd.mic(+e.target.dataset.i), 'mic'); press('eq', 'i', e.target.dataset.i); } };
+
+$('saveScene').onclick = () => {
+  const name = $('sceneName').value.trim() || 'Scene ' + (S.scenes.length + 1);
+  const scene = { name, hue: S.hue, sat: S.sat, bri: S.bri, speed: S.speed, look: structuredClone(S.look) };
+  const i = S.scenes.findIndex(s => s.name === name);
+  if (i < 0) S.scenes.push(scene); else S.scenes[i] = scene;
+  $('sceneName').value = ''; drawLists(); save();
+};
+const runScene = s => { stopSleep(); Object.assign(S, { hue: s.hue, sat: s.sat, bri: s.bri, speed: s.speed }); apply(structuredClone(s.look)); setBright(); };
+$('scenes').onclick = e => {
+  const { i, x } = e.target.dataset;
+  if (i) runScene(S.scenes[+i]);
+  if (x) { const [gone] = S.scenes.splice(+x, 1); S.alarms = S.alarms.filter(a => a.scene !== gone.name); drawLists(); save(); }
+};
+$('sleep').onclick = e => {
+  const m = e.target.dataset.m; if (m === undefined) return;
+  stopSleep(); setBright();
+  if (m === '0') { if (!running()) awake(false); return; }
+  const end = Date.now() + m * 60000, fade = Math.min(m * 60000, 300000);
+  const tick = () => {
+    const left = end - Date.now();
+    if (left <= 0) { stopAll(); S.on = false; send(cmd.power(false), 'power'); setTimeout(setBright, 500); render(); save(); return; }
+    $('sleepOut').textContent = 'Off in ' + Math.floor(left / 60000) + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0');
+    const d = Math.min(1, left / fade); if (Math.round(d * S.bri) !== Math.round(dimBy * S.bri)) { dimBy = d; setBright(); }
+  };
+  sleepT = setInterval(tick, 1000); tick(); awake(true);
+};
+$('addAlarm').onclick = () => { const t = $('alTime').value; if (!t) { $('alTime').focus(); return; } S.alarms.push({ time: t, scene: $('alScene').value }); drawLists(); save(); awake(true); };
+$('alarms').onclick = e => { const x = e.target.dataset.x; if (x !== undefined) { S.alarms.splice(+x, 1); drawLists(); save(); if (!running()) awake(false); } };
+let lastMin = '';
+setInterval(() => {
+  const d = new Date(), t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  if (t === lastMin) return; lastMin = t;
+  for (const a of S.alarms) if (a.time === t && chr) { const s = S.scenes.find(s => s.name === a.scene); if (s) runScene(s); }
+}, 5000);
+
+$('powers').onclick = e => { if (e.target.dataset.i) { S.power = +e.target.dataset.i; press('powers', 'i', S.power); save(); } };
+$('login').onclick = () => { S.login = !S.login; render(); save(); if (S.login) send(cmd.login()); };
+// Colour test: light one raw channel at a time, ask what it looks like, and work out the order.
+const RGB = ['Red', 'Green', 'Blue'];
+function orderIdle(t) { $('orderText').textContent = t; $('orderBtns').innerHTML = '<button data-go="1">Start colour test</button><button data-reset="1">Reset</button>'; }
+let seen = [];
+function ask() {
+  send(cmd.rawColour([0, 1, 2].map(i => i === seen.length ? 255 : 0)), 'colour');
+  $('orderText').textContent = 'What colour is the strip now?';
+  $('orderBtns').innerHTML = RGB.map((n, i) => seen.includes(i) ? '' : `<button data-s="${i}">${n}</button>`).join('');
+}
+$('orderBtns').onclick = e => {
+  const d = e.target.dataset;
+  if (d.reset) { S.order = [0, 1, 2]; save(); orderIdle('Colour order reset.'); show(colour()); }
+  if (d.go) { if (!chr) { orderIdle('Connect to your strip first.'); return; } stopLive(); ensureOn(); S.look = { type: 'solid' }; seen = []; ask(); }
+  if (d.s) { seen.push(+d.s); if (seen.length < 2) ask(); else { S.order = [...seen, 3 - seen[0] - seen[1]]; save(); orderIdle('Saved. The strip should now match the colour you picked.'); show(colour()); } }
+};
+orderIdle($('orderText').textContent);
+
+/* ---------- preview ---------- */
+const N = 24;
+$('strip').innerHTML = '<i></i>'.repeat(N);
+const leds = [...$('strip').children], still = matchMedia('(prefers-reduced-motion: reduce)');
+const WORDS = { red: '#ff0000', green: '#00ff00', blue: '#0000ff', yellow: '#ffff00', cyan: '#00ffff', violet: '#a000ff', white: '#ffffff', black: '#000000' };
+const seven = ['red', 'green', 'blue', 'yellow', 'cyan', 'violet', 'white'].map(k => WORDS[k]);
+let lastDraw = 0;
+function preview(t) {
+  requestAnimationFrame(preview);
+  if (t - lastDraw < 60) return; lastDraw = t;
+  const l = S.look, fxNow = audio ? liveFx : l.type === 'effect' ? l.n : 0, live = (seqT || audio) && !fxNow, k = S.on ? .15 + .85 * S.bri / 100 * dimBy * (audio ? liveLvl : 1) : .06;
+  let cs, dir = 1;
+  if (live) cs = [hex(shown)];
+  else if (fxNow) { const n = (EFFECTS[fxNow - 1] || '7 colours').toLowerCase(); cs = /[67] colours/.test(n) ? seven : (n.match(/red|green|blue|yellow|cyan|violet|white|black/g) || ['white']).map(w => WORDS[w]); if (cs.length < 2) cs = [...cs, '#000000']; dir = /backward|close/.test(n) ? -1 : 1; }
+  else if (l.type === 'move') { cs = l.move.colours; dir = l.move.forward ? 1 : -1; }
+  else cs = [hex(colour())];
+  const off = still.matches ? 0 : Math.floor(t / (420 - (audio && liveSpeed || S.speed) * 3.6));
+  leds.forEach((e, i) => { e.style.background = cs[(((Math.floor((i - dir * off) / 3)) % cs.length) + cs.length) % cs.length]; e.style.opacity = k; });
+}
+requestAnimationFrame(preview);
+render(); go('music');
+if (S.alarms.length) awake(true);
+if (!navigator.bluetooth) warn(window.isSecureContext ? "Bluetooth isn't available here. Open this page in Chrome on Android. You can still look around." : "Chrome blocks Bluetooth on this address, so Connect won't work. The page needs to open from an https:// link.");
+}
+</script>
+</body>
+</html>
