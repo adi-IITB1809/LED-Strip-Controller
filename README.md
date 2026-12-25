@@ -4,7 +4,7 @@ A web page that controls LEDDMX-03 Bluetooth LED strips (the ones used with the 
 
 Open the page over `https://`, close the LED LAMP app, tap **Connect** and choose your strip.
 
-Everything is in `index.html`. Microphone sound is analysed on the phone and never sent anywhere. Settings stay in the browser.
+Everything is in `index.html`. Sound is analysed in the browser and never recorded. To follow a YouTube tab playing on a computer, the computer sends three loudness numbers to the phone over a direct WebRTC link, set up through the public PeerJS service. Settings stay in the browser.
 
 ## Credits
 

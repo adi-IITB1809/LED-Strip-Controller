@@ -48,6 +48,8 @@ output{font-variant-numeric:tabular-nums;color:var(--dim)}
 .item>button:first-child{flex:1;text-align:left}
 .step{display:grid;grid-template-columns:52px 1fr 1fr 44px;gap:8px;align-items:end}
 .step span{font-size:13px;color:var(--dim);display:block}
+input[type=file]{width:100%;font-size:16px}input::file-selector-button{font:inherit;color:inherit;min-height:44px;margin-right:10px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+#linkCode{font-size:26px;font-weight:600}
 .x{padding:0;width:44px}
 .note{background:var(--panel);border-radius:10px;padding:12px 14px;color:var(--ink)}
 #warn{color:var(--bad)}
@@ -64,7 +66,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 <body>
 <header><div>
   <div class="top">
-    <div><h1>LED controller <small>v5</small></h1><span id="status" role="status">Not connected</span></div>
+    <div><h1>LED controller <small>v6</small></h1><span id="status" role="status">Not connected</span></div>
     <button id="connect" class="main">Connect</button>
     <button id="power" aria-pressed="false">Power</button>
   </div>
@@ -119,19 +121,59 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 
 <section id="p-music" hidden>
   <h2>Music</h2>
-  <h3>Strip's microphone</h3>
-  <p>The strip listens and reacts by itself, so your phone's mic stays off. Styles 1 to 4 are the known ones. 5 to 8 are untested and may do nothing.</p>
-  <div class="wrap" id="eq"></div>
-  <p style="margin-top:12px"><button id="eqAuto" aria-pressed="false">Change style every 20 seconds</button></p>
-  <p id="eqOut" role="status"></p>
-  <h3>Phone's microphone</h3>
-  <p>Your phone listens and picks patterns to suit the song. Sound stays on the phone and is never recorded.</p>
-  <p><button id="mic" class="main">Start listening</button></p>
-  <p id="heard" class="note">Tap Start listening, then play something with a clear beat.</p>
-  <div id="shows" class="list"></div>
-  <h3>Colours</h3>
-  <div id="pals" class="wrap"></div>
-  <label class="row" for="sens">Beat sensitivity <output id="sensOut"></output></label><input id="sens" type="range" min="1" max="100">
+  <p>Where should the music come from?</p>
+  <div class="wrap" id="sources"></div>
+
+  <div id="src-strip" hidden>
+    <h3>Strip's microphone</h3>
+    <p>The strip listens by itself and only offers these four styles. Strobe flashes quickly.</p>
+    <div class="wrap" id="eq"></div>
+    <label class="row" for="micSens">Mic sensitivity <output id="micSensOut"></output></label><input id="micSens" type="range" min="1" max="100">
+    <p><button id="findMic">Not reacting? Find the right command</button></p>
+    <div id="finder" class="note" hidden><p id="finderText"></p><button id="finderYes" class="main">It reacts</button> <button id="finderNo">Nothing, try next</button></div>
+    <p id="eqOut" role="status" style="margin-top:12px"></p>
+  </div>
+
+  <div id="src-tab" hidden>
+    <h3>YouTube or any tab on a computer</h3>
+    <div id="tabPhone">
+      <p>The computer plays the video and sends beat levels to this phone, which drives the strip. No microphone is used.</p>
+      <p><button id="linkStart" class="main">Get a link code</button></p>
+      <p id="linkCode" class="note" hidden></p>
+    </div>
+    <div id="tabComputer">
+      <p>Open YouTube in another Chrome tab. Get a link code on your phone, type it here, then share that tab with its sound turned on.</p>
+      <label class="row" for="code">Link code from your phone</label><input id="code" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="6 characters">
+      <p style="margin-top:12px"><button id="tabShare" class="main">Share a tab</button></p>
+    </div>
+    <p id="linkOut" role="status"></p>
+  </div>
+
+  <div id="src-file" hidden>
+    <h3>Song file on this device</h3>
+    <p>Plays a song you have saved and follows it directly. No microphone is used.</p>
+    <input id="song" type="file" accept="audio/*,video/mp4">
+    <audio id="player" controls loop style="width:100%;margin-top:12px" hidden></audio>
+  </div>
+
+  <div id="src-mic" hidden>
+    <h3>Phone's microphone</h3>
+    <p>Works with any speaker in the room. Sound stays on the phone and is never recorded.</p>
+    <p><button id="mic" class="main">Start listening</button></p>
+  </div>
+
+  <div id="showBox" hidden>
+    <p id="heard" class="note" role="status">Waiting for music.</p>
+    <h3>On the beat</h3>
+    <p>The whole strip changes together, right on each beat.</p>
+    <div id="shows" class="list"></div>
+    <h3>Moving patterns</h3>
+    <p>The strip runs these on its own clock. They change with the music but can't hit every beat.</p>
+    <div id="moves" class="list"></div>
+    <h3>Colours</h3>
+    <div id="pals" class="wrap"></div>
+    <label class="row" for="sens">Beat sensitivity <output id="sensOut"></output></label><input id="sens" type="range" min="1" max="100">
+  </div>
 </section>
 
 <section id="p-scenes" hidden>
@@ -191,7 +233,7 @@ const S = {
   hue: 18, sat: 85, bri: 70, speed: 50, on: true, look: { type: 'solid' }, mine: [], favs: [], scenes: [], alarms: [],
   move: { colours: ['#ff3b1f', '#ffb000', '#0066ff'], mode: 2, forward: true },
   steps: [{ c: '#ff3b1f', hold: 1, fade: 2 }, { c: '#7a00ff', hold: 1, fade: 2 }],
-  show: 'dj', pal: 'Neon', gap: 40, sens: 55, power: 0, order: [0, 1, 2], login: true,
+  show: 'dj', pal: 'Neon', gap: 40, sens: 55, source: 'tab', micCmd: 0, micSens: 80, power: 0, order: [0, 1, 2], login: true,
 };
 try { Object.assign(S, JSON.parse(localStorage.getItem('led') || '{}')); } catch {}
 let saveT;
@@ -220,7 +262,10 @@ const cmd = {
   listColour: (c, i, n) => [0x7b, i, 0x0e, 0xfd, ...S.order.map(k => c[k]), n, 0xbf],
   mode: m => [0x7b, FF, 0x13, m, FF, FF, FF, FF, 0xbf],
   dir: f => [0x7b, FF, 0x0d, f ? 0 : 1, FF, FF, FF, FF, 0xbf],
-  mic: m => [0x7b, FF, 0x0b, m, m ? 1 : 0, FF, FF, FF, 0xbf],
+  // Three known ways to start a microphone style (0 to 3). Leaving is done by sending any colour or pattern.
+  mic: m => S.micCmd === 2 ? [0x7b, 0x16, 1, m, FF, FF, FF, FF, 0xbf] : [0x7b, FF, 0x0b, m, S.micCmd ? 0 : 1, FF, FF, FF, 0xbf],
+  micSens: v => S.micCmd === 2 ? [0x7b, 0x16, 0, v, FF, FF, FF, FF, 0xbf] : [0x7b, FF, 0x0c, v, 0, FF, FF, FF, 0xbf],
+  micBright: p => [0x7b, FF, 1, Math.floor(p * 32 / 100), p, 1, FF, FF, 0xbf],
   login: () => { const d = new Date(); return [0x2a, 2, 0xa1, 0x23, 0x45, 0x67, ((d.getDay() || 7) << 5 | d.getHours()) & FF, d.getMinutes(), 0xaf]; },
 };
 
@@ -264,7 +309,6 @@ async function open() {
   if (!wanted) { device.gatt.disconnect(); return; }
   queue.length = 0; chr = c; warn(''); status((device.name || "Strip").replace("LEDDMX-03-", "Strip ") + " connected");
   if (S.login) send(cmd.login());
-  micOn = -1; micOff(); // the LED LAMP app may have left the strip in a microphone mode
 }
 async function lost() {
   if (!chr) return; // still connecting, or disconnected on purpose
@@ -299,23 +343,23 @@ $('connect').onclick = async () => {
 };
 
 /* ---------- looks ---------- */
-let micOn = 0, eqT = 0, seqT = 0, audio = null, sleepT = 0, shown = [0, 0, 0], dimBy = 1, liveFx = 0, liveLvl = 1, liveSpeed = 0;
+let micOn = -1, seqT = 0, audio = null, sleepT = 0, shown = [0, 0, 0], dimBy = 1, liveFx = 0, liveLvl = 1, liveSpeed = 0;
 let lock = null;
 async function awake(on) {
   try { if (on && !lock) lock = await navigator.wakeLock.request('screen'); else if (!on && lock) { await lock.release(); lock = null; } } catch {}
 }
-const running = () => seqT || eqT || audio || sleepT || S.alarms.length;
+const running = () => seqT || audio || sleepT || S.alarms.length;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { lock = null; if (running()) awake(true); } });
 function stopLive() {
   clearInterval(seqT); seqT = 0; $('playSeq').textContent = 'Play';
-  if (audio) { audio.stream.getTracks().forEach(t => t.stop()); audio.ctx.close(); clearInterval(audio.t); audio = null; liveFx = 0; liveLvl = 1; liveSpeed = 0; setBright(); send(cmd.speed(S.speed), 'speed'); $('mic').textContent = 'Start listening'; $('heard').textContent = 'Stopped.'; }
+  if (audio) { audio.stop(); audio = null; liveFx = 0; liveLvl = 1; liveSpeed = 0; setBright(); send(cmd.speed(S.speed), 'speed'); $('mic').textContent = 'Start listening'; $('tabShare').textContent = 'Share a tab'; $('heard').textContent = 'Stopped.'; }
   if (!running()) awake(false);
 }
 function stopSleep() { clearInterval(sleepT); sleepT = 0; dimBy = 1; $('sleepOut').textContent = ''; }
 function stopAll() { micOff(); stopLive(); stopSleep(); awake(false); }
 function show(c) { shown = c; liveFx = 0; drop('effect'); send(cmd.colour(c), 'colour'); }
 function ensureOn() { if (!S.on) { S.on = true; send(cmd.power(true), 'power'); $('power').setAttribute('aria-pressed', true); } }
-function micOff() { if (eqT) stopEqAuto(); if (micOn !== 0) { micOn = 0; send(cmd.mic(0), 'mic'); } press('eq', 'i', 0); $('eqOut').textContent = ''; }
+function micOff() { micOn = -1; press('eq', 'i', -1); $('eqOut').textContent = ''; $('finder').hidden = true; }
 function apply(look) {
   micOff(); stopLive(); ensureOn(); S.look = look;
   if (look.type === 'solid') show(colour());
@@ -356,7 +400,7 @@ const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 
 // Turns the sound spectrum into musical events. No page or Bluetooth access, so it can be tested alone.
 function makeEar() {
-  let loudAt = 0, highAt = 0, typical = 0, peak = .15, prev = 0, fluxAvg = .01, fast = 0, slow = 0, hit = 0, lastBeat = -1e9, calmFrom = 0, n = 0, bpm = 0, gaps = [], calm = true, tone = .5, last = 0;
+  let loudAt = 0, highAt = 0, typical = 0, peak = .15, prev = 0, fluxAvg = .01, fast = 0, slow = 0, hit = 0, lastBeat = -1e9, calmFrom = 0, n = 0, bpm = 0, gaps = [], calm = true, tone = .5, last = 0, prevHigh = 0, highAvg = .01, clap = 0, lastClap = -1e9;
   return ({ bass, mid, high }, now, sens) => {
     const dt = clamp((now - (last || now - 40)) / 1000, .01, .25); last = now;
     const all = (bass + mid + high) / 3, ease = tau => 1 - Math.exp(-dt / tau);
@@ -373,6 +417,9 @@ function makeEar() {
       if (gap < 1500) { gaps = [...gaps, gap].slice(-9); let v = 60000 / [...gaps].sort((x, y) => x - y)[gaps.length >> 1]; while (v < 75) v *= 2; while (v > 170) v /= 2; bpm = Math.round(v); typical = gaps.length > 4 ? [...gaps].sort((x, y) => x - y)[gaps.length >> 1] : 0; }
       lastBeat = now; n++; hit = 1;
     } else hit *= Math.exp(-dt / .22);
+    const snap = Math.max(0, high - prevHigh);
+    if (!quiet && !beat && snap > .05 && snap > highAvg * 4 && now - lastClap > 280 && now - lastBeat > 120) { clap = 1; lastClap = now; } else clap *= Math.exp(-dt / .16);
+    highAvg += (snap - highAvg) * ease(1.2); prevHigh += (high - prevHigh) * ease(.03);
     // Every song is quiet between two kicks, so only call it calm once that has lasted a while.
     if (!quiet || !loudAt) loudAt = now;
     if (beat || fast >= slow * .55 || !highAt) highAt = now;
@@ -380,7 +427,7 @@ function makeEar() {
     if (isCalm && !calm) calmFrom = now;
     calm = isCalm;
     if (mid + high > .05) tone += (high / (mid + high) - tone) * ease(.35);
-    return { bass: b, mid, high, all, hit, beat, n, bpm, quiet: silent, calm, drop: dropped, peak: !calm && fast > slow * 1.08, tone, loud: clamp(all / Math.max(slow * 1.5, .08), 0, 1), dt };
+    return { bass: b, mid, high, all, hit, clap, beat, n, bpm, quiet: silent, calm, drop: dropped, peak: !calm && fast > slow * 1.08, tone, loud: clamp(all / Math.max(slow * 1.5, .08), 0, 1), dt };
   };
 }
 
@@ -400,16 +447,21 @@ function drift(m, pal) {
   show(mix(PURE[at(pal, i)], PURE[at(pal, i + 1)], phase - i).map(v => v * (m.quiet ? .12 : .25 + .6 * m.loud)));
 }
 const SHOWS = {
-  dj: ['Auto DJ', 'Reads the song. Glides when calm, runs with the beat, bursts on the drop.', (m, pal, now) => {
+  dj: ['Auto DJ', 'Hits the beat, glides in calm parts, bursts from the middle on a drop.', (m, pal, now) => {
     if (m.drop) burst = now + 2600;
-    if (now < burst) { pace(65); level(1); if (m.drop) fx(FX.open(6), true); return; }
+    if (now < burst) { pace(65); if (m.drop) fx(FX.open(6), true); return; }
     if (m.calm) return drift(m, pal);
-    const part = Math.floor(m.n / 16) % 4, bar = Math.floor(m.n / 4);
-    pace(tempo(m) + (m.peak ? 20 : 0));
-    if (part === 0) fx(FX.comet(at(pal, bar), bar % 2));
-    if (part === 1) { pace(50); if (turn(m, now, 4)) fx((turns % 2 ? FX.open : FX.close)(at(pal, turns >> 1))); }
-    if (part === 2) fx(FX.run(at(pal, bar), bar % 2));
-    if (part === 3) { level(1); show(PURE[at(pal, m.n)].map(v => v * (.12 + .88 * m.hit))); }
+    SHOWS[Math.floor(m.n / 16) % 2 ? 'kick' : 'punch'][2](m, pal, now);
+  }],
+  punch: ['Bass punch', 'A new colour on every beat, then a quick fade.', (m, pal) => {
+    level(1); show(PURE[at(pal, m.n)].map(v => v * (.04 + .96 * m.hit)));
+  }],
+  kick: ['Kick and clap', 'Kicks flash one colour, claps and snares flash another.', (m, pal) => {
+    level(1); const a = PURE[at(pal, m.n >> 4)], b = PURE[at(pal, (m.n >> 4) + 1)];
+    show(a.map((v, i) => Math.min(255, v * (.04 + .96 * m.hit) + b[i] * m.clap)));
+  }],
+  pulse: ['Heartbeat', 'One colour that swells on each beat. Changes colour every 16 beats.', (m, pal) => {
+    level(1); show(PURE[at(pal, m.n >> 4)].map(v => v * (.2 + .8 * m.hit)));
   }],
   burst: ['Centre burst', 'Colour opens from the middle out to both ends. A new colour every 4 beats.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
@@ -426,37 +478,132 @@ const SHOWS = {
   comet: ['Comet chase', 'A glowing tail that runs faster in louder parts. New colour every 4 beats.', (m, pal, now) => {
     pace(m.quiet ? 10 : 20 + 75 * m.loud); if (turn(m, now, 4)) fx(FX.comet(at(pal, turns), 0));
   }],
-  punch: ['Bass punch', 'The whole line hits a new colour on each kick, then fades.', (m, pal) => {
-    level(1); show(PURE[at(pal, m.n)].map(v => v * (.05 + .95 * m.hit)));
-  }],
   melody: ['Melody glow', 'Colour follows the tune, from low notes to high. Good for vocals.', (m, pal) => {
     const x = clamp(m.tone * 1.6, 0, .999) * (pal.length - 1), i = Math.floor(x);
     level(1); show(mix(PURE[pal[i]], PURE[pal[Math.min(i + 1, pal.length - 1)]], x - i).map(v => v * (m.quiet ? .08 : .15 + .85 * m.loud)));
   }],
   drift: ['Slow drift', 'Soft blends that breathe with the volume. For calm songs.', drift],
 };
+
+// Ticks from a worker keep running at full speed when this tab is in the background, as it is on a computer playing YouTube.
+function ticker(fn, ms) {
+  try {
+    const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms})`], { type: 'text/javascript' })), w = new Worker(url);
+    w.onmessage = fn; return () => { w.terminate(); URL.revokeObjectURL(url); };
+  } catch { const t = setInterval(fn, ms); return () => clearInterval(t); }
+}
+const say = t => { $('heard').textContent = t; };
+let said = 0, ear = null;
+function hear(bands) {
+  const now = performance.now(), m = ear(bands, now, S.sens);
+  SHOWS[S.show][2](m, PALS[S.pal], now);
+  if (now - said > 300) { said = now; say((chr || peer ? '' : 'Strip not connected. ') + (m.quiet ? 'Listening. Nothing loud enough yet.' : (now < burst ? 'Drop!' : m.calm ? 'Calm part' : m.peak ? 'High energy' : 'Steady beat') + (m.bpm ? ', about ' + m.bpm + ' BPM' : ''))); }
+}
+function begin(stop) { stopLive(); micOff(); ensureOn(); warn(''); S.look = { type: 'solid' }; burst = 0; ear = makeEar(); audio = { stop }; awake(true); }
+// Direct sound is far louder than a microphone, and phone microphones miss the deepest bass, so each gets its own range.
+function analyse(ctx, node, direct, each) {
+  const an = ctx.createAnalyser();
+  an.fftSize = 1024; an.smoothingTimeConstant = 0; an.minDecibels = direct ? -75 : -85; an.maxDecibels = direct ? -5 : -20;
+  node.connect(an);
+  const f = new Uint8Array(an.frequencyBinCount), hz = ctx.sampleRate / an.fftSize;
+  const band = (lo, hi) => { let s = 0, n = 0; for (let i = Math.max(1, Math.floor(lo / hz)); i <= hi / hz && i < f.length; i++) { s += f[i]; n++; } return n ? s / n / 255 : 0; };
+  return ticker(() => { an.getByteFrequencyData(f); each({ bass: direct ? band(40, 160) : band(60, 260), mid: band(300, 2000), high: band(2500, 9000) }); }, 40);
+}
 async function startMic() {
   if (audio) { apply({ type: 'solid' }); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
-  catch { warn('The microphone is blocked. Allow it for this page in Chrome to use music shows.'); return; }
-  stopLive(); ensureOn(); warn(''); S.look = { type: 'solid' }; micOff();
-  const ctx = new AudioContext(), an = ctx.createAnalyser();
-  an.fftSize = 1024; an.smoothingTimeConstant = 0; an.minDecibels = -85; an.maxDecibels = -20;
-  ctx.createMediaStreamSource(stream).connect(an); await ctx.resume();
-  const f = new Uint8Array(an.frequencyBinCount), hz = ctx.sampleRate / an.fftSize, ear = makeEar();
-  const band = (lo, hi) => { let s = 0, n = 0; for (let i = Math.max(1, Math.floor(lo / hz)); i <= hi / hz && i < f.length; i++) { s += f[i]; n++; } return n ? s / n / 255 : 0; };
-  let said = 0; burst = 0;
-  const tick = () => {
-    const now = performance.now();
-    an.getByteFrequencyData(f);
-    const m = ear({ bass: band(40, 160), mid: band(250, 2000), high: band(2500, 9000) }, now, S.sens);
-    SHOWS[S.show][2](m, PALS[S.pal], now);
-    if (now - said > 300) { said = now; $('heard').textContent = (chr ? '' : 'Strip not connected. ') + (m.quiet ? 'Listening. Nothing loud enough yet.' : (now < burst ? 'Drop!' : m.calm ? 'Calm part' : m.peak ? 'High energy' : 'Steady beat') + (m.bpm ? ', about ' + m.bpm + ' BPM' : '')); }
-  };
-  audio = { stream, ctx, t: setInterval(tick, 40) }; $('mic').textContent = 'Stop listening'; awake(true);
+  catch { warn('The microphone is blocked. Allow it for this page in Chrome to use it.'); return; }
+  const ctx = new AudioContext(); await ctx.resume();
+  let off = () => {};
+  begin(() => { off(); stream.getTracks().forEach(t => t.stop()); ctx.close(); });
+  off = analyse(ctx, ctx.createMediaStreamSource(stream), false, hear); $('mic').textContent = 'Stop listening';
 }
-const setBright = () => send(cmd.bright(Math.max(1, Math.round(S.bri * dimBy * (audio ? liveLvl : 1)))), 'bright');
+
+/* A song file, played by this page */
+let songCtx = null, songNode = null, songUrl = '';
+$('song').onchange = () => {
+  const f = $('song').files[0]; if (!f) return;
+  if (songUrl) URL.revokeObjectURL(songUrl);
+  $('player').src = songUrl = URL.createObjectURL(f); $('player').hidden = false; $('player').play().catch(() => say('Tap play to start the song.'));
+};
+$('player').onerror = () => warn("This file can't be played. Try an MP3.");
+$('player').onplay = async () => {
+  if (!songCtx) { songCtx = new AudioContext(); songNode = songCtx.createMediaElementSource($('player')); songNode.connect(songCtx.destination); }
+  await songCtx.resume();
+  let off = () => {};
+  begin(() => { off(); $('player').pause(); });
+  off = analyse(songCtx, songNode, true, hear);
+};
+$('player').onpause = () => { if (audio && S.source === 'file' && !$('player').seeking) apply({ type: 'solid' }); };
+
+/* Sound from a browser tab on a computer. Only three loudness numbers travel to the phone, 25 times a second. */
+let peer = null, pipe = null;
+const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad/.test(navigator.userAgent);
+$('tabPhone').hidden = canShare; $('tabComputer').hidden = !canShare;
+const linkSay = t => { $('linkOut').textContent = t; };
+const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((yes, no) => {
+  const s = document.createElement('script');
+  s.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js'; s.crossOrigin = 'anonymous';
+  s.integrity = 'sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR';
+  s.onload = yes; s.onerror = () => no(new Error('the link service could not load')); document.head.append(s);
+});
+function unlink() { const p = peer; peer = pipe = null; if (p) p.destroy(); $('linkCode').hidden = true; $('linkStart').textContent = 'Get a link code'; }
+const ID = 'ledstrip-beat-';
+async function startLink() {
+  if (peer) { unlink(); linkSay('Link closed.'); if (audio) apply({ type: 'solid' }); return; }
+  linkSay('Getting a code…');
+  try { await loadPeer(); } catch (e) { linkSay('No code: ' + e.message + '. Check your internet connection.'); return; }
+  const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', code = Array.from(crypto.getRandomValues(new Uint32Array(6)), v => abc[v % abc.length]).join('');
+  const me = peer = new Peer(ID + code);
+  $('linkStart').textContent = 'Close the link';
+  me.on('open', () => { $('linkCode').hidden = false; $('linkCode').textContent = 'Code: ' + code; linkSay('On your computer, open this same page, choose YouTube, and type the code. Keep this page open.'); awake(true); });
+  me.on('error', e => { if (peer === me) { unlink(); linkSay('The link failed (' + e.type + '). Try again.'); } });
+  me.on('connection', c => {
+    if (pipe && pipe.open) { c.close(); return; }
+    pipe = c;
+    c.on('open', () => { linkSay('Computer linked. Play something on YouTube.'); begin(() => {}); });
+    c.on('data', d => {
+      if (pipe !== c || !Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite)) return;
+      if (!audio) return; // stopped on the phone by choosing something else
+      const [bass, mid, high] = d.map(v => clamp(v, 0, 1)); hear({ bass, mid, high });
+    });
+    c.on('close', () => { if (pipe !== c) return; pipe = null; linkSay('The computer disconnected. The code still works.'); if (audio) apply({ type: 'solid' }); });
+  });
+}
+async function shareTab() {
+  if (audio) { apply({ type: 'solid' }); return; }
+  const code = $('code').value.trim().toUpperCase();
+  if (!code && !chr) { linkSay('Type the code from your phone first.'); $('code').focus(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+  catch { linkSay('No tab was shared.'); return; }
+  const stopStream = () => stream.getTracks().forEach(t => t.stop());
+  if (!stream.getAudioTracks().length) { stopStream(); linkSay('That share had no sound. Choose a Chrome tab and turn on "Also share tab audio".'); return; }
+  let out = null;
+  if (code) {
+    linkSay('Linking to your phone…');
+    try {
+      await loadPeer();
+      out = await new Promise((yes, no) => {
+        const me = peer = new Peer(); const late = setTimeout(() => no(new Error('no answer from the phone')), 12000);
+        me.on('error', e => { clearTimeout(late); no(new Error(e.type === 'peer-unavailable' ? 'that code was not found' : e.type)); });
+        me.on('open', () => { const c = me.connect(ID + code, { reliable: false, serialization: 'json' }); c.on('open', () => { clearTimeout(late); yes(c); }); });
+      });
+    } catch (e) { unlink(); stopStream(); linkSay("Couldn't link: " + e.message + '. Check the code. If it keeps failing, connect the computer to your phone\'s hotspot.'); return; }
+  }
+  const ctx = new AudioContext(); await ctx.resume();
+  let off = () => {};
+  begin(() => { off(); stopStream(); ctx.close(); unlink(); linkSay('Stopped sharing.'); });
+  stream.getTracks().forEach(t => t.onended = () => { if (audio) apply({ type: 'solid' }); });
+  if (out) { pipe = out; out.on('close', () => { if (pipe === out && audio) { apply({ type: 'solid' }); linkSay('The phone closed the link.'); } }); }
+  off = analyse(ctx, ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())), true, b => {
+    if (out && out.open && (!out.dataChannel || out.dataChannel.bufferedAmount < 500)) out.send([b.bass, b.mid, b.high].map(v => Math.round(v * 1000) / 1000));
+    hear(b);
+  });
+  $('tabShare').textContent = 'Stop sharing'; linkSay(out ? 'Linked. Choose the show and colours on your phone.' : 'Following the shared tab.');
+}
+const setBright = () => { const p = Math.max(1, Math.round(S.bri * dimBy * (audio ? liveLvl : 1))); send(micOn >= 0 ? cmd.micBright(p) : cmd.bright(p), 'bright'); };
 
 /* ---------- interface ---------- */
 const TABS = ['music', 'colour', 'effects', 'create', 'scenes', 'setup'];
@@ -483,10 +630,14 @@ const pick = c => { [S.hue, S.sat] = toHS(rgb(c)); apply({ type: 'solid' }); };
 $('swatches').innerHTML = QUICK.map((c, i) => dot(c, NAMES[i])).join('');
 $('swatches').onclick = $('mine').onclick = e => e.target.dataset.c && pick(e.target.dataset.c);
 $('seqPresets').innerHTML = Object.keys(SEQ).map(k => `<button data-k="${k}">${k}</button>`).join('');
-$('shows').innerHTML = Object.entries(SHOWS).map(([k, [n, d]]) => `<div class="item"><button data-k="${k}"><b>${n}</b><br><small>${d}</small></button></div>`).join('');
+const card = ([k, [n, d]]) => `<div class="item"><button data-k="${k}"><b>${n}</b><br><small>${d}</small></button></div>`;
+const MOVING = ['burst', 'tide', 'bounce', 'comet'];
+$('shows').innerHTML = Object.entries(SHOWS).filter(([k]) => !MOVING.includes(k)).map(card).join('');
+$('moves').innerHTML = Object.entries(SHOWS).filter(([k]) => MOVING.includes(k)).map(card).join('');
+$('sources').innerHTML = [['tab', 'YouTube'], ['file', 'Song file'], ['strip', "Strip's mic"], ['mic', "Phone's mic"]].map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
 $('pals').innerHTML = Object.entries(PALS).map(([k, v]) => `<button data-k="${k}">${k} <span class="chips">${v.map(i => `<i style="background:${hex(PURE[i])}"></i>`).join('')}</span></button>`).join('');
 $('modes').innerHTML = MODES.map((m, i) => i === 4 ? '' : `<button data-i="${i}">${m}</button>`).join('');
-$('eq').innerHTML = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => `<button data-i="${i}">${i ? 'Style ' + i : 'Off'}</button>`).join('');
+$('eq').innerHTML = ['Gradual', 'Trailing', 'Jump', 'Strobe'].map((n, i) => `<button data-i="${i}">${n}</button>`).join('') + '<button data-i="off">Off</button>';
 $('sleep').innerHTML = [5, 15, 30, 60].map(m => `<button data-m="${m}">${m} min</button>`).join('') + '<button data-m="0">Cancel</button>';
 $('powers').innerHTML = [0, 1, 2].map(i => `<button data-i="${i}">Command ${i + 1}</button>`).join('');
 
@@ -516,7 +667,7 @@ function render() {
   $('power').setAttribute('aria-pressed', S.on); $('login').setAttribute('aria-pressed', S.login);
   $('auto').setAttribute('aria-pressed', S.look.type === 'effect' && S.look.n === 255);
   $('fwd').setAttribute('aria-pressed', S.move.forward); $('back').setAttribute('aria-pressed', !S.move.forward);
-  press('modes', 'i', S.move.mode); press('shows', 'k', S.show); press('pals', 'k', S.pal); $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
+  press('modes', 'i', S.move.mode); pickShow(S.show); press('pals', 'k', S.pal); drawSource(); $('micSens').value = S.micSens; $('micSensOut').textContent = S.micSens + '%'; $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
   drawEffects(); drawSteps(); drawLists();
 }
 
@@ -568,25 +719,37 @@ $('addStep').onclick = () => { S.steps.push({ c: hex(colour()), hold: 1, fade: 1
 $('playSeq').onclick = () => { if (seqT) { stopLive(); S.look = { type: 'solid' }; save(); } else apply({ type: 'seq', steps: structuredClone(S.steps) }); };
 $('seqPresets').onclick = e => { const p = SEQ[e.target.dataset.k]; if (p) apply({ type: 'seq', steps: p.map(([c, hold, fade]) => ({ c, hold, fade })) }); };
 
-$('mic').onclick = startMic;
-$('shows').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.show = b.dataset.k; press('shows', 'k', S.show); save(); if (!audio) startMic(); };
+$('mic').onclick = startMic; $('linkStart').onclick = startLink; $('tabShare').onclick = shareTab;
+const pickShow = k => { S.show = k; press('shows', 'k', k); press('moves', 'k', k); };
+$('shows').onclick = $('moves').onclick = e => { const b = e.target.closest('button'); if (!b) return; pickShow(b.dataset.k); save(); if (!audio) say('Show chosen. Start the music source above to see it.'); };
+function drawSource() {
+  for (const k of ['tab', 'file', 'strip', 'mic']) $('src-' + k).hidden = S.source !== k;
+  $('showBox').hidden = S.source === 'strip'; press('sources', 'k', S.source);
+}
+$('sources').onclick = e => { const k = e.target.dataset.k; if (!k || k === S.source) return; if (audio || micOn >= 0) apply({ type: 'solid' }); if (peer) { unlink(); linkSay(''); } S.source = k; drawSource(); save(); };
 $('pals').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.pal = b.dataset.k; press('pals', 'k', S.pal); save(); };
 $('gap').oninput = () => { S.gap = +$('gap').value; $('gapOut').textContent = S.gap + ' ms'; save(); };
 // The strip's own microphone. It keeps the sound to itself: the page only chooses the style.
 function stripMic(style) {
-  if (style) { stopLive(); ensureOn(); setBright(); } else stopEqAuto();
-  micOn = style; send(cmd.mic(style), 'mic'); press('eq', 'i', style);
-  $('eqOut').textContent = !chr ? 'Connect to your strip first.' : style ? 'Style ' + style + ' is on. Play some music near the strip\'s control box.' : '';
-  if (!style) show(colour());
+  if (!chr) { $('eqOut').textContent = 'Connect to your strip first.'; return; }
+  stopLive(); stopSleep(); ensureOn(); S.look = { type: 'solid' };
+  micOn = style; press('eq', 'i', style);
+  send(cmd.micSens(S.micSens), 'micSens'); send(cmd.mic(style), 'mic'); setBright();
+  $('eqOut').textContent = 'Mic style on. Play music close to the strip\'s control box.';
 }
-function stopEqAuto() { clearInterval(eqT); eqT = 0; $('eqAuto').setAttribute('aria-pressed', false); if (!running()) awake(false); }
-$('eq').onclick = e => { const i = e.target.dataset.i; if (i) { if (eqT) stopEqAuto(); stripMic(+i); } };
-$('eqAuto').onclick = () => {
-  if (eqT) { stopEqAuto(); return; }
-  stripMic(micOn || 1); eqT = setInterval(() => stripMic(micOn % 4 + 1), 20000);
-  $('eqAuto').setAttribute('aria-pressed', true); awake(true);
-};
-
+$('eq').onclick = e => { const i = e.target.dataset.i; if (i === 'off') apply({ type: 'solid' }); else if (i) { $('finder').hidden = true; stripMic(+i); } };
+$('micSens').oninput = () => { S.micSens = +$('micSens').value; $('micSensOut').textContent = S.micSens + '%'; if (micOn >= 0) send(cmd.micSens(S.micSens), 'micSens'); save(); };
+// Try each known command until the person sees the strip react.
+let tryN = 0;
+function tryMic() {
+  if (tryN > 2) { $('finderText').textContent = 'None of the known commands worked. Check that the same strip reacts to music in the LED LAMP app with your phone\'s mic blocked.'; $('finderYes').hidden = $('finderNo').hidden = true; S.micCmd = 0; save(); return; }
+  S.micCmd = tryN; $('finderYes').hidden = $('finderNo').hidden = false;
+  show([40, 40, 40]); setTimeout(() => { stripMic(2); $('finder').hidden = false; }, 400);
+  $('finderText').textContent = `Command ${tryN + 1} of 3. Play music or clap next to the strip's control box. Does the light react?`;
+}
+$('findMic').onclick = () => { if (!chr) { $('eqOut').textContent = 'Connect to your strip first.'; return; } tryN = 0; $('finder').hidden = false; tryMic(); };
+$('finderNo').onclick = () => { tryN++; tryMic(); };
+$('finderYes').onclick = () => { save(); $('finder').hidden = true; $('eqOut').textContent = 'Saved. All four styles now use this command.'; };
 $('saveScene').onclick = () => {
   const name = $('sceneName').value.trim() || 'Scene ' + (S.scenes.length + 1);
   const scene = { name, hue: S.hue, sat: S.sat, bri: S.bri, speed: S.speed, look: structuredClone(S.look) };
@@ -630,7 +793,7 @@ $('testRun').onclick = async () => {
   if (testing) { testing = 0; return; }
   if (!chr) { $('testOut').textContent = 'Connect to your strip first.'; return; }
   const run = testing = Date.now(), wait = ms => new Promise(r => setTimeout(r, ms)), ok = () => testing === run && chr;
-  stopAll(); ensureOn(); awake(true); S.look = { type: 'solid' }; send(cmd.mic(0), 'mic'); send(cmd.bright(100), 'bright');
+  stopAll(); ensureOn(); awake(true); S.look = { type: 'solid' }; send(cmd.bright(100), 'bright');
   $('testRun').textContent = 'Stop test run';
   for (const [i, [n, speed, how]] of TEST.entries()) {
     if (!ok()) break;
