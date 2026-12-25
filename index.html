@@ -66,7 +66,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 <body>
 <header><div>
   <div class="top">
-    <div><h1>LED controller <small>v7</small></h1><span id="status" role="status">Not connected</span></div>
+    <div><h1>LED controller <small>v9</small></h1><span id="status" role="status">Not connected</span></div>
     <button id="connect" class="main">Connect</button>
     <button id="power" aria-pressed="false">Power</button>
   </div>
@@ -170,8 +170,22 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
     <h3>Moving patterns</h3>
     <p>The strip runs these on its own clock. They change with the music but can't hit every beat.</p>
     <div id="moves" class="list"></div>
+    <div id="barBox" class="note" style="margin-top:12px" hidden>
+      <b>Tune Stretch bar to your strip</b>
+      <p>When the bar reaches its length:</p>
+      <div id="barEnd" class="wrap"><button data-k="cut">Go dark</button><button data-k="hold">Hold still</button><button data-k="shrink">Shrink back</button></div>
+      <p id="barNote"></p>
+      <label class="row" for="barReach">Stretch time <output id="barReachOut"></output></label><input id="barReach" type="range" min="100" max="2000" step="50">
+      <p>Bar always too short? Raise it. Always fills the whole strip? Lower it.</p>
+      <label class="row" for="barSpeed">Bar speed <output id="barSpeedOut"></output></label><input id="barSpeed" type="range" min="5" max="100" step="5">
+    </div>
     <h3>Colours</h3>
     <div id="pals" class="wrap"></div>
+    <div id="oneBox" class="note" style="margin-top:12px" hidden>
+      <label class="row" for="one" style="margin:0 0 10px;align-items:center">Choose your colour <input id="one" type="color"></label>
+      <div id="oneQuick" class="wrap"></div>
+      <p id="oneNote" style="margin:12px 0 0"></p>
+    </div>
     <label class="row" for="punchy">Beat contrast <output id="punchyOut"></output></label><input id="punchy" type="range" min="0" max="100">
     <p>Higher makes the strip darker between beats, for a harder hit.</p>
     <label class="row" for="sens">Beat sensitivity <output id="sensOut"></output></label><input id="sens" type="range" min="1" max="100">
@@ -235,9 +249,10 @@ const S = {
   hue: 18, sat: 85, bri: 70, speed: 50, on: true, look: { type: 'solid' }, mine: [], favs: [], scenes: [], alarms: [],
   move: { colours: ['#ff3b1f', '#ffb000', '#0066ff'], mode: 2, forward: true },
   steps: [{ c: '#ff3b1f', hold: 1, fade: 2 }, { c: '#7a00ff', hold: 1, fade: 2 }],
-  show: 'dj', pal: 'Neon', gap: 40, sens: 55, punchy: 60, source: 'tab', micCmd: 0, micSens: 80, power: 0, order: [0, 1, 2], login: true,
+  show: 'dj', pal: 'Neon', gap: 40, sens: 55, punchy: 60, one: '#ff0080', source: 'tab', micCmd: 3, barEnd: 'cut', barReach: 450, barSpeed: 70, micSens: 80, power: 0, order: [0, 1, 2], login: true,
 };
 try { Object.assign(S, JSON.parse(localStorage.getItem('led') || '{}')); } catch {}
+if (!S.micCmd) S.micCmd = 3; // 0 was only ever the untested default; 3 has been confirmed on another LEDDMX-03
 let saveT;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('led', JSON.stringify(S)); } catch {} }, 250); };
 
@@ -264,8 +279,9 @@ const cmd = {
   listColour: (c, i, n) => [0x7b, i, 0x0e, 0xfd, ...S.order.map(k => c[k]), n, 0xbf],
   mode: m => [0x7b, FF, 0x13, m, FF, FF, FF, FF, 0xbf],
   dir: f => [0x7b, FF, 0x0d, f ? 0 : 1, FF, FF, FF, FF, 0xbf],
-  // Three known ways to start a microphone style (0 to 3). Leaving is done by sending any colour or pattern.
-  mic: m => S.micCmd === 2 ? [0x7b, 0x16, 1, m, FF, FF, FF, FF, 0xbf] : [0x7b, FF, 0x0b, m, S.micCmd ? 0 : 1, FF, FF, FF, 0xbf],
+  play: on => [0x7b, FF, 6, on ? 1 : 0, FF, FF, FF, FF, 0xbf], // 0 freezes a pattern where it is
+  // Four known ways to start a microphone style (0 to 3). Leaving is done by sending any colour or pattern.
+  mic: m => S.micCmd === 2 ? [0x7b, 0x16, 1, m, FF, FF, FF, FF, 0xbf] : [0x7b, FF, 0x0b, S.micCmd === 3 ? m + 1 : m, S.micCmd === 0 ? 1 : 0, FF, FF, FF, 0xbf],
   micSens: v => S.micCmd === 2 ? [0x7b, 0x16, 0, v, FF, FF, FF, FF, 0xbf] : [0x7b, FF, 0x0c, v, 0, FF, FF, FF, 0xbf],
   micBright: p => [0x7b, FF, 1, Math.floor(p * 32 / 100), p, 1, FF, FF, 0xbf],
   login: () => { const d = new Date(); return [0x2a, 2, 0xa1, 0x23, 0x45, 0x67, ((d.getDay() || 7) << 5 | d.getHours()) & FF, d.getMinutes(), 0xaf]; },
@@ -354,7 +370,7 @@ const running = () => seqT || audio || sleepT || S.alarms.length;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { lock = null; if (running()) awake(true); } });
 function stopLive() {
   clearInterval(seqT); seqT = 0; $('playSeq').textContent = 'Play';
-  if (audio) { audio.stop(); audio = null; liveFx = 0; liveLvl = 1; liveSpeed = 0; setBright(); send(cmd.speed(S.speed), 'speed'); $('mic').textContent = 'Start listening'; $('tabShare').textContent = 'Share a tab'; $('heard').textContent = 'Stopped.'; }
+  if (audio) { barFree(); bar.state = ''; bar.at = -1e9; audio.stop(); audio = null; liveFx = 0; liveLvl = 1; liveSpeed = 0; setBright(); send(cmd.speed(S.speed), 'speed'); $('mic').textContent = 'Start listening'; $('tabShare').textContent = 'Share a tab'; $('heard').textContent = 'Stopped.'; }
   if (!running()) awake(false);
 }
 function stopSleep() { clearInterval(sleepT); sleepT = 0; dimBy = 1; $('sleepOut').textContent = ''; }
@@ -399,8 +415,18 @@ function playSeq() {
    Movement comes from the strip's own patterns, which exist in seven colours in the order below.
    A straight line suits three kinds: curtains (from the middle outwards, or ends inwards), runs and comets. */
 const PURE = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 190, 0], [0, 255, 255], [160, 0, 255], [255, 255, 255]];
-const PALS = { Neon: [5, 4, 0], Fire: [0, 3], Ocean: [2, 4], Club: [2, 5, 0], Ice: [4, 6, 2], Jungle: [1, 3, 4], Rainbow: [0, 3, 1, 4, 2, 5] };
-const FX = { open: i => 94 + i, close: i => 87 + i, run: (i, back) => 108 + 2 * i + back, comet: (i, back) => 25 + 2 * i + back };
+const PALS = { Neon: [5, 4, 0], Fire: [0, 3], Ocean: [2, 4], Club: [2, 5, 0], Ice: [4, 6, 2], Jungle: [1, 3, 4], Rainbow: [0, 3, 1, 4, 2, 5], Single: [7] };
+// PURE[7] is the person's own colour. The strip's own patterns only come in the seven colours above, so they use the closest.
+let nearest = 0;
+function setOne(c) {
+  const v = rgb(c), top = Math.max(...v); if (!top) return false; // black can't light up
+  S.one = c; PURE[7] = v.map(x => Math.round(x * 255 / top)); // full strength, so beats hit as hard as with other colours
+  const [h, s] = toHS(v), gap = a => Math.min(Math.abs(h - a), 360 - Math.abs(h - a)), hues = [0, 120, 240, 50, 180, 280];
+  nearest = s < 35 ? 6 : hues.indexOf(hues.reduce((a, b) => gap(b) < gap(a) ? b : a));
+  return true;
+}
+const own = i => i === 7 ? nearest : i;
+const FX = { open: i => 94 + own(i), close: i => 87 + own(i), run: (i, back) => 108 + 2 * own(i) + back, comet: (i, back) => 25 + 2 * own(i) + back };
 const fx = (n, restart) => { if (n !== liveFx || restart) { liveFx = n; drop('colour'); level(1); if (wantSpeed !== liveSpeed) { liveSpeed = wantSpeed; send(cmd.speed(liveSpeed), 'speed'); } send(cmd.effect(n), 'effect'); } };
 const level = v => { v = clamp(v, .04, 1); if (Math.abs(v - liveLvl) > .1 || (v === 1 && liveLvl !== 1)) { liveLvl = v; setBright(); } };
 let wantSpeed = 50;
@@ -455,10 +481,38 @@ function drift(m, pal) {
   const i = Math.floor(phase);
   show(mix(PURE[at(pal, i)], PURE[at(pal, i + 1)], phase - i).map(v => v * (m.quiet ? .3 : .5 + .5 * m.loud)));
 }
+// The strip can't be told "light this much". So each hit starts its middle-out pattern, and a stop after a loudness-based
+// time decides how far it gets. S.barEnd is what happens there: 'cut' to dark, 'hold' frozen, or 'shrink' back by reversing.
+const bar = { at: -1e9, len: 0, state: '', held: false, back: false, colour: 0 };
+function barFree() { // undo a freeze or reversal, so the next pattern plays normally
+  if (bar.held) send(cmd.play(true), 'play');
+  if (bar.back) send(cmd.dir(true), 'dir');
+  bar.held = bar.back = false;
+}
+function barDark() { barFree(); level(1); show([0, 0, 0]); bar.state = ''; }
+function barSpan(now) { // how much of the line should be lit, 0 to 1
+  const t = (now - bar.at) / S.barReach;
+  return !bar.state ? 0 : bar.state === 'back' ? Math.max(0, 2 * bar.len - t) : Math.min(bar.len, t);
+}
+function stretch(m, pal, now) {
+  const wait = now - bar.at, full = bar.len * S.barReach;
+  if (!m.quiet && (m.beat || wait > 1100)) { // without a clear beat, keep following the volume
+    // Loudness is measured in decibels, which squeezes hits together, so spread them back out.
+    bar.len = m.beat ? clamp(.15 + .85 * clamp((m.bass - .62) / .36, 0, 1) ** 2, .15, 1) : clamp(.1 + .5 * m.loud, .12, .6);
+    bar.colour = at(pal, m.n >> 2); bar.at = now; bar.state = 'grow';
+    barFree(); pace(S.barSpeed); fx(FX.open(bar.colour), true);
+  } else if (bar.state === 'grow' && wait >= full) {
+    if (S.barEnd === 'cut') barDark();
+    else if (S.barEnd === 'hold') { bar.state = 'hold'; bar.held = true; send(cmd.play(false), 'play'); }
+    else { bar.state = 'back'; bar.back = true; send(cmd.dir(false), 'dir'); }
+  } else if ((bar.state === 'back' && wait >= 2 * full) || (bar.state === 'hold' && wait > 900)) barDark();
+  else if (!bar.state && liveFx) barDark();
+}
 const SHOWS = {
+  bar: ['Stretch bar', 'Starts in the middle and stretches along both sides. Louder hits reach further.', stretch],
   dj: ['Auto DJ', 'Hits the beat, glides in calm parts, bursts from the middle on a drop.', (m, pal, now) => {
     if (m.drop) burst = now + 2600;
-    if (now < burst) { pace(65); if (m.drop) fx(FX.open(6), true); return; }
+    if (now < burst) { pace(65); if (m.drop) fx(FX.open(pal[0] === 7 ? 7 : 6), true); return; }
     if (m.calm) return drift(m, pal);
     SHOWS[Math.floor(m.n / 16) % 2 ? 'kick' : 'punch'][2](m, pal, now);
   }],
@@ -505,6 +559,7 @@ const say = t => { $('heard').textContent = t; };
 let said = 0, ear = null;
 function hear(bands) {
   const now = performance.now(), m = ear(bands, now, S.sens);
+  if (S.show !== 'bar' && bar.state) { barFree(); bar.state = ''; }
   SHOWS[S.show][2](m, PALS[S.pal], now);
   if (now - said > 300) { said = now; say((chr || peer ? '' : 'Strip not connected. ') + (m.quiet ? 'Listening. Nothing loud enough yet.' : (now < burst ? 'Drop!' : m.calm ? 'Calm part' : m.peak ? 'High energy' : 'Steady beat') + (m.bpm ? ', about ' + m.bpm + ' BPM' : ''))); }
 }
@@ -640,11 +695,20 @@ $('swatches').innerHTML = QUICK.map((c, i) => dot(c, NAMES[i])).join('');
 $('swatches').onclick = $('mine').onclick = e => e.target.dataset.c && pick(e.target.dataset.c);
 $('seqPresets').innerHTML = Object.keys(SEQ).map(k => `<button data-k="${k}">${k}</button>`).join('');
 const card = ([k, [n, d]]) => `<div class="item"><button data-k="${k}"><b>${n}</b><br><small>${d}</small></button></div>`;
-const MOVING = ['burst', 'tide', 'bounce', 'comet'];
+const MOVING = ['bar', 'burst', 'tide', 'bounce', 'comet'];
 $('shows').innerHTML = Object.entries(SHOWS).filter(([k]) => !MOVING.includes(k)).map(card).join('');
 $('moves').innerHTML = Object.entries(SHOWS).filter(([k]) => MOVING.includes(k)).map(card).join('');
 $('sources').innerHTML = [['tab', 'YouTube'], ['file', 'Song file'], ['strip', "Strip's mic"], ['mic', "Phone's mic"]].map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
-$('pals').innerHTML = Object.entries(PALS).map(([k, v]) => `<button data-k="${k}">${k} <span class="chips">${v.map(i => `<i style="background:${hex(PURE[i])}"></i>`).join('')}</span></button>`).join('');
+if (!setOne(S.one)) setOne('#ff0080');
+$('pals').innerHTML = Object.entries(PALS).map(([k, v]) => `<button data-k="${k}">${k === 'Single' ? 'Single colour' : k} <span class="chips">${v.map(i => `<i${i === 7 ? ' id="oneChip"' : ''} style="background:${hex(PURE[i])}"></i>`).join('')}</span></button>`).join('');
+$('oneQuick').innerHTML = QUICK.map((c, i) => dot(c, NAMES[i])).join('');
+function drawOne() {
+  $('oneBox').hidden = S.pal !== 'Single'; $('one').value = S.one; $('oneChip').style.background = S.one;
+  $('oneNote').textContent = 'On-the-beat shows use this exact colour. Moving patterns use the closest one the strip has: ' + ['red', 'green', 'blue', 'yellow', 'cyan', 'violet', 'white'][nearest] + '.';
+}
+const chooseOne = c => { if (setOne(c)) save(); drawOne(); };
+$('one').oninput = () => chooseOne($('one').value);
+$('oneQuick').onclick = e => e.target.dataset.c && chooseOne(e.target.dataset.c);
 $('modes').innerHTML = MODES.map((m, i) => i === 4 ? '' : `<button data-i="${i}">${m}</button>`).join('');
 $('eq').innerHTML = ['Gradual', 'Trailing', 'Jump', 'Strobe'].map((n, i) => `<button data-i="${i}">${n}</button>`).join('') + '<button data-i="off">Off</button>';
 $('sleep').innerHTML = [5, 15, 30, 60].map(m => `<button data-m="${m}">${m} min</button>`).join('') + '<button data-m="0">Cancel</button>';
@@ -676,7 +740,7 @@ function render() {
   $('power').setAttribute('aria-pressed', S.on); $('login').setAttribute('aria-pressed', S.login);
   $('auto').setAttribute('aria-pressed', S.look.type === 'effect' && S.look.n === 255);
   $('fwd').setAttribute('aria-pressed', S.move.forward); $('back').setAttribute('aria-pressed', !S.move.forward);
-  press('modes', 'i', S.move.mode); pickShow(S.show); press('pals', 'k', S.pal); drawSource(); $('punchy').value = S.punchy; $('punchyOut').textContent = S.punchy + '%'; $('micSens').value = S.micSens; $('micSensOut').textContent = S.micSens + '%'; $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
+  press('modes', 'i', S.move.mode); pickShow(S.show); press('pals', 'k', S.pal); drawOne(); drawSource(); $('punchy').value = S.punchy; $('punchyOut').textContent = S.punchy + '%'; $('micSens').value = S.micSens; $('micSensOut').textContent = S.micSens + '%'; $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
   drawEffects(); drawSteps(); drawLists();
 }
 
@@ -730,21 +794,29 @@ $('playSeq').onclick = () => { if (seqT) { stopLive(); S.look = { type: 'solid' 
 $('seqPresets').onclick = e => { const p = SEQ[e.target.dataset.k]; if (p) apply({ type: 'seq', steps: p.map(([c, hold, fade]) => ({ c, hold, fade })) }); };
 
 $('mic').onclick = startMic; $('linkStart').onclick = startLink; $('tabShare').onclick = shareTab;
-const pickShow = k => { S.show = k; press('shows', 'k', k); press('moves', 'k', k); };
+const pickShow = k => { S.show = k; press('shows', 'k', k); press('moves', 'k', k); drawBar(); };
+function drawBar() {
+  $('barBox').hidden = S.show !== 'bar'; press('barEnd', 'k', S.barEnd);
+  $('barNote').textContent = { cut: 'Works with any strip.', hold: 'Freezes the bar until the next beat. If yours keeps moving, choose Go dark.', shrink: 'Slides back to the middle. If yours does something else, choose Go dark.' }[S.barEnd];
+  $('barReach').value = S.barReach; $('barReachOut').textContent = (S.barReach / 1000).toFixed(2) + ' s';
+  $('barSpeed').value = S.barSpeed; $('barSpeedOut').textContent = S.barSpeed + '%';
+}
+$('barEnd').onclick = e => { const k = e.target.dataset.k; if (k) { S.barEnd = k; drawBar(); save(); } };
+for (const id of ['barReach', 'barSpeed']) $(id).oninput = () => { S[id] = +$(id).value; drawBar(); save(); };
 $('shows').onclick = $('moves').onclick = e => { const b = e.target.closest('button'); if (!b) return; pickShow(b.dataset.k); save(); if (!audio) say('Show chosen. Start the music source above to see it.'); };
 function drawSource() {
   for (const k of ['tab', 'file', 'strip', 'mic']) $('src-' + k).hidden = S.source !== k;
   $('showBox').hidden = S.source === 'strip'; press('sources', 'k', S.source);
 }
 $('sources').onclick = e => { const k = e.target.dataset.k; if (!k || k === S.source) return; if (audio || micOn >= 0) apply({ type: 'solid' }); if (peer) { unlink(); linkSay(''); } S.source = k; drawSource(); save(); };
-$('pals').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.pal = b.dataset.k; press('pals', 'k', S.pal); save(); };
+$('pals').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.pal = b.dataset.k; press('pals', 'k', S.pal); drawOne(); save(); if (S.pal === 'Single') try { $('one').showPicker(); } catch {} };
 $('gap').oninput = () => { S.gap = +$('gap').value; $('gapOut').textContent = S.gap + ' ms'; save(); };
 // The strip's own microphone. It keeps the sound to itself: the page only chooses the style.
 function stripMic(style) {
   if (!chr) { $('eqOut').textContent = 'Connect to your strip first.'; return; }
   stopLive(); stopSleep(); ensureOn(); S.look = { type: 'solid' };
   micOn = style; press('eq', 'i', style);
-  send(cmd.micSens(S.micSens), 'micSens'); send(cmd.mic(style), 'mic'); setBright();
+  send(cmd.mic(style), 'mic'); send(cmd.micSens(S.micSens), 'micSens'); setBright();
   $('eqOut').textContent = 'Mic style on. Play music close to the strip\'s control box.';
 }
 $('eq').onclick = e => { const i = e.target.dataset.i; if (i === 'off') apply({ type: 'solid' }); else if (i) { $('finder').hidden = true; stripMic(+i); } };
@@ -752,10 +824,10 @@ $('micSens').oninput = () => { S.micSens = +$('micSens').value; $('micSensOut').
 // Try each known command until the person sees the strip react.
 let tryN = 0;
 function tryMic() {
-  if (tryN > 2) { $('finderText').textContent = 'None of the known commands worked. Check that the same strip reacts to music in the LED LAMP app with your phone\'s mic blocked.'; $('finderYes').hidden = $('finderNo').hidden = true; S.micCmd = 0; save(); return; }
-  S.micCmd = tryN; $('finderYes').hidden = $('finderNo').hidden = false;
+  if (tryN > 3) { $('finderText').textContent = 'None of the known commands worked. Check that the same strip reacts to music in the LED LAMP app with your phone\'s mic blocked.'; $('finderYes').hidden = $('finderNo').hidden = true; S.micCmd = 3; save(); return; }
+  S.micCmd = [3, 0, 1, 2][tryN]; $('finderYes').hidden = $('finderNo').hidden = false;
   show([40, 40, 40]); setTimeout(() => { stripMic(2); $('finder').hidden = false; }, 400);
-  $('finderText').textContent = `Command ${tryN + 1} of 3. Play music or clap next to the strip's control box. Does the light react?`;
+  $('finderText').textContent = `Command ${tryN + 1} of 4. Play music or clap next to the strip's control box. Does the light react?`;
 }
 $('findMic').onclick = () => { if (!chr) { $('eqOut').textContent = 'Connect to your strip first.'; return; } tryN = 0; $('finder').hidden = false; tryMic(); };
 $('finderNo').onclick = () => { tryN++; tryMic(); };
@@ -872,7 +944,8 @@ function preview(t) {
   const k = S.on ? .15 + .85 * S.bri / 100 * dimBy * (audio ? liveLvl : 1) : .06;
   if (n !== fxShown) { fxShown = n; fxFrom = t; }
   let px;
-  if (n) px = pixels(n, still.matches ? 900 : t - fxFrom, speed, N);
+  if (audio && S.show === 'bar') { const s = barSpan(performance.now()), c = hex(PURE[bar.colour]); px = leds.map((_, i) => [c, Math.abs(i - (N - 1) / 2) / (N / 2) < s ? 1 : 0]); }
+  else if (n) px = pixels(n, still.matches ? 900 : t - fxFrom, speed, N);
   else if (l.type === 'move' && !audio && !seqT) {
     const cs = l.move.colours, off = still.matches ? 0 : Math.floor(t / (420 - speed * 3.6)) * (l.move.forward ? 1 : -1);
     px = leds.map((_, i) => [cs[((Math.floor((i - off) / 3) % cs.length) + cs.length) % cs.length], 1]);
