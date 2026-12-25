@@ -64,7 +64,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 <body>
 <header><div>
   <div class="top">
-    <div><h1>LED controller <small>v4</small></h1><span id="status" role="status">Not connected</span></div>
+    <div><h1>LED controller <small>v5</small></h1><span id="status" role="status">Not connected</span></div>
     <button id="connect" class="main">Connect</button>
     <button id="power" aria-pressed="false">Power</button>
   </div>
@@ -118,17 +118,20 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 </section>
 
 <section id="p-music" hidden>
-  <h2>Music shows</h2>
-  <p>Your phone listens and drives the strip in time with the song. Sound stays on the phone and is never recorded.</p>
+  <h2>Music</h2>
+  <h3>Strip's microphone</h3>
+  <p>The strip listens and reacts by itself, so your phone's mic stays off. Styles 1 to 4 are the known ones. 5 to 8 are untested and may do nothing.</p>
+  <div class="wrap" id="eq"></div>
+  <p style="margin-top:12px"><button id="eqAuto" aria-pressed="false">Change style every 20 seconds</button></p>
+  <p id="eqOut" role="status"></p>
+  <h3>Phone's microphone</h3>
+  <p>Your phone listens and picks patterns to suit the song. Sound stays on the phone and is never recorded.</p>
   <p><button id="mic" class="main">Start listening</button></p>
   <p id="heard" class="note">Tap Start listening, then play something with a clear beat.</p>
   <div id="shows" class="list"></div>
   <h3>Colours</h3>
   <div id="pals" class="wrap"></div>
   <label class="row" for="sens">Beat sensitivity <output id="sensOut"></output></label><input id="sens" type="range" min="1" max="100">
-  <h3>Strip's own microphone</h3>
-  <p>The basic modes built into the controller. These work without the phone.</p>
-  <div class="wrap" id="eq"></div>
 </section>
 
 <section id="p-scenes" hidden>
@@ -261,6 +264,7 @@ async function open() {
   if (!wanted) { device.gatt.disconnect(); return; }
   queue.length = 0; chr = c; warn(''); status((device.name || "Strip").replace("LEDDMX-03-", "Strip ") + " connected");
   if (S.login) send(cmd.login());
+  micOn = -1; micOff(); // the LED LAMP app may have left the strip in a microphone mode
 }
 async function lost() {
   if (!chr) return; // still connecting, or disconnected on purpose
@@ -295,12 +299,12 @@ $('connect').onclick = async () => {
 };
 
 /* ---------- looks ---------- */
-let seqT = 0, audio = null, sleepT = 0, shown = [0, 0, 0], dimBy = 1, liveFx = 0, liveLvl = 1, liveSpeed = 0;
+let micOn = 0, eqT = 0, seqT = 0, audio = null, sleepT = 0, shown = [0, 0, 0], dimBy = 1, liveFx = 0, liveLvl = 1, liveSpeed = 0;
 let lock = null;
 async function awake(on) {
   try { if (on && !lock) lock = await navigator.wakeLock.request('screen'); else if (!on && lock) { await lock.release(); lock = null; } } catch {}
 }
-const running = () => seqT || audio || sleepT || S.alarms.length;
+const running = () => seqT || eqT || audio || sleepT || S.alarms.length;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { lock = null; if (running()) awake(true); } });
 function stopLive() {
   clearInterval(seqT); seqT = 0; $('playSeq').textContent = 'Play';
@@ -308,13 +312,14 @@ function stopLive() {
   if (!running()) awake(false);
 }
 function stopSleep() { clearInterval(sleepT); sleepT = 0; dimBy = 1; $('sleepOut').textContent = ''; }
-function stopAll() { stopLive(); stopSleep(); awake(false); }
+function stopAll() { micOff(); stopLive(); stopSleep(); awake(false); }
 function show(c) { shown = c; liveFx = 0; drop('effect'); send(cmd.colour(c), 'colour'); }
 function ensureOn() { if (!S.on) { S.on = true; send(cmd.power(true), 'power'); $('power').setAttribute('aria-pressed', true); } }
+function micOff() { if (eqT) stopEqAuto(); if (micOn !== 0) { micOn = 0; send(cmd.mic(0), 'mic'); } press('eq', 'i', 0); $('eqOut').textContent = ''; }
 function apply(look) {
-  stopLive(); ensureOn(); S.look = look;
+  micOff(); stopLive(); ensureOn(); S.look = look;
   if (look.type === 'solid') show(colour());
-  if (look.type === 'effect') { send(cmd.effect(look.n), 'effect'); send(cmd.speed(S.speed), 'speed'); }
+  if (look.type === 'effect') { send(cmd.speed(S.speed), 'speed'); send(cmd.effect(look.n), 'effect'); }
   if (look.type === 'move') {
     S.move = structuredClone(look.move);
     const m = S.move;
@@ -343,9 +348,10 @@ function playSeq() {
 const PURE = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 190, 0], [0, 255, 255], [160, 0, 255], [255, 255, 255]];
 const PALS = { Neon: [5, 4, 0], Fire: [0, 3], Ocean: [2, 4], Club: [2, 5, 0], Ice: [4, 6, 2], Jungle: [1, 3, 4], Rainbow: [0, 3, 1, 4, 2, 5] };
 const FX = { open: i => 94 + i, close: i => 87 + i, run: (i, back) => 108 + 2 * i + back, comet: (i, back) => 25 + 2 * i + back };
-const fx = (n, restart) => { if (n !== liveFx || restart) { liveFx = n; drop('colour'); send(cmd.effect(n), 'effect'); } };
+const fx = (n, restart) => { if (n !== liveFx || restart) { liveFx = n; drop('colour'); level(1); if (wantSpeed !== liveSpeed) { liveSpeed = wantSpeed; send(cmd.speed(liveSpeed), 'speed'); } send(cmd.effect(n), 'effect'); } };
 const level = v => { v = clamp(v, .04, 1); if (Math.abs(v - liveLvl) > .1 || (v === 1 && liveLvl !== 1)) { liveLvl = v; setBright(); } };
-const pace = v => { v = clamp(Math.round(v / 5) * 5, 5, 100); if (v !== liveSpeed) { liveSpeed = v; send(cmd.speed(v), 'speed'); } };
+let wantSpeed = 50;
+const pace = v => { wantSpeed = clamp(Math.round(v / 5) * 5, 5, 100); };
 const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 
 // Turns the sound spectrum into musical events. No page or Bluetooth access, so it can be tested alone.
@@ -379,13 +385,12 @@ function makeEar() {
 }
 
 let phase = 0, burst = 0, turnN = 0, turnAt = 0, turns = 0;
-// The strip needs time to draw a pattern. Restarting one on every beat only makes it flash, so patterns
-// change every few beats and never within 1.2 s, while brightness follows each beat without going dark.
+// The strip needs time to draw a pattern, and may start over if it gets any other command meanwhile.
+// So patterns change every few beats, never within 1.2 s, and nothing else is sent while one plays.
 function turn(m, now, beats) {
   if (liveFx && !(m.beat && m.n - turnN >= beats && now - turnAt > 1200)) return false;
   turnN = m.n; turnAt = now; turns++; return true;
 }
-const glow = m => level(.6 + .4 * m.hit);
 const at = (pal, i) => pal[((i % pal.length) + pal.length) % pal.length];
 const tempo = m => clamp(((m.bpm || 110) - 60) * .85, 20, 95);
 // Slow blend between theme colours, breathing with the volume. Used whenever a song goes quiet.
@@ -400,26 +405,26 @@ const SHOWS = {
     if (now < burst) { pace(65); level(1); if (m.drop) fx(FX.open(6), true); return; }
     if (m.calm) return drift(m, pal);
     const part = Math.floor(m.n / 16) % 4, bar = Math.floor(m.n / 4);
-    pace(tempo(m) + (m.peak ? 20 : 0)); glow(m);
+    pace(tempo(m) + (m.peak ? 20 : 0));
     if (part === 0) fx(FX.comet(at(pal, bar), bar % 2));
     if (part === 1) { pace(50); if (turn(m, now, 4)) fx((turns % 2 ? FX.open : FX.close)(at(pal, turns >> 1))); }
     if (part === 2) fx(FX.run(at(pal, bar), bar % 2));
     if (part === 3) { level(1); show(PURE[at(pal, m.n)].map(v => v * (.12 + .88 * m.hit))); }
   }],
-  burst: ['Centre burst', 'Colour opens from the middle out to both ends. A new colour every 4 beats, with a pulse on each beat.', (m, pal, now) => {
+  burst: ['Centre burst', 'Colour opens from the middle out to both ends. A new colour every 4 beats.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
-    pace(50); glow(m); if (turn(m, now, 4)) fx(FX.open(at(pal, turns)));
+    pace(50); if (turn(m, now, 4)) fx(FX.open(at(pal, turns)));
   }],
-  tide: ['In and out', 'Opens from the middle, then closes back in, pulsing on each beat.', (m, pal, now) => {
+  tide: ['In and out', 'Opens from the middle, then closes back in, every 4 beats.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
-    pace(50); glow(m); if (turn(m, now, 4)) fx((turns % 2 ? FX.open : FX.close)(at(pal, turns >> 1)));
+    pace(50); if (turn(m, now, 4)) fx((turns % 2 ? FX.open : FX.close)(at(pal, turns >> 1)));
   }],
   bounce: ['Ping-pong', 'Light runs one way along the wall, then turns around every 4 beats.', (m, pal, now) => {
     if (m.calm) return drift(m, pal);
-    pace(tempo(m)); glow(m); if (turn(m, now, 4)) fx(FX.run(at(pal, turns >> 1), turns % 2));
+    pace(tempo(m)); if (turn(m, now, 4)) fx(FX.run(at(pal, turns >> 1), turns % 2));
   }],
-  comet: ['Comet chase', 'A glowing tail that speeds up as the song gets louder.', (m, pal) => {
-    pace(m.quiet ? 10 : 20 + 75 * m.loud); level(m.quiet ? .15 : .3 + .7 * Math.max(m.hit, m.loud * .7)); fx(FX.comet(at(pal, m.n >> 3), 0));
+  comet: ['Comet chase', 'A glowing tail that runs faster in louder parts. New colour every 4 beats.', (m, pal, now) => {
+    pace(m.quiet ? 10 : 20 + 75 * m.loud); if (turn(m, now, 4)) fx(FX.comet(at(pal, turns), 0));
   }],
   punch: ['Bass punch', 'The whole line hits a new colour on each kick, then fades.', (m, pal) => {
     level(1); show(PURE[at(pal, m.n)].map(v => v * (.05 + .95 * m.hit)));
@@ -435,7 +440,7 @@ async function startMic() {
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
   catch { warn('The microphone is blocked. Allow it for this page in Chrome to use music shows.'); return; }
-  stopLive(); ensureOn(); warn(''); S.look = { type: 'solid' }; send(cmd.mic(0), 'mic'); press('eq', 'i', 0);
+  stopLive(); ensureOn(); warn(''); S.look = { type: 'solid' }; micOff();
   const ctx = new AudioContext(), an = ctx.createAnalyser();
   an.fftSize = 1024; an.smoothingTimeConstant = 0; an.minDecibels = -85; an.maxDecibels = -20;
   ctx.createMediaStreamSource(stream).connect(an); await ctx.resume();
@@ -481,7 +486,7 @@ $('seqPresets').innerHTML = Object.keys(SEQ).map(k => `<button data-k="${k}">${k
 $('shows').innerHTML = Object.entries(SHOWS).map(([k, [n, d]]) => `<div class="item"><button data-k="${k}"><b>${n}</b><br><small>${d}</small></button></div>`).join('');
 $('pals').innerHTML = Object.entries(PALS).map(([k, v]) => `<button data-k="${k}">${k} <span class="chips">${v.map(i => `<i style="background:${hex(PURE[i])}"></i>`).join('')}</span></button>`).join('');
 $('modes').innerHTML = MODES.map((m, i) => i === 4 ? '' : `<button data-i="${i}">${m}</button>`).join('');
-$('eq').innerHTML = [0, 1, 2, 3, 4].map(i => `<button data-i="${i}">${i ? 'Style ' + i : 'Off'}</button>`).join('');
+$('eq').innerHTML = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => `<button data-i="${i}">${i ? 'Style ' + i : 'Off'}</button>`).join('');
 $('sleep').innerHTML = [5, 15, 30, 60].map(m => `<button data-m="${m}">${m} min</button>`).join('') + '<button data-m="0">Cancel</button>';
 $('powers').innerHTML = [0, 1, 2].map(i => `<button data-i="${i}">Command ${i + 1}</button>`).join('');
 
@@ -519,7 +524,7 @@ $('power').onclick = () => { S.on = !S.on; if (!S.on) stopAll(); send(cmd.power(
 const drag = () => {
   S.hue = +$('hue').value; S.sat = +$('sat').value;
   if (S.look.type !== 'solid' || seqT) apply({ type: 'solid' });
-  else { ensureOn(); if (audio) stopLive(); show(colour()); }
+  else { ensureOn(); micOff(); if (audio) stopLive(); show(colour()); }
   $('sat').style.setProperty('--pure', hex(hsv(S.hue, 1))); save();
 };
 $('hue').oninput = $('sat').oninput = drag;
@@ -567,7 +572,20 @@ $('mic').onclick = startMic;
 $('shows').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.show = b.dataset.k; press('shows', 'k', S.show); save(); if (!audio) startMic(); };
 $('pals').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.pal = b.dataset.k; press('pals', 'k', S.pal); save(); };
 $('gap').oninput = () => { S.gap = +$('gap').value; $('gapOut').textContent = S.gap + ' ms'; save(); };
-$('eq').onclick = e => { if (e.target.dataset.i) { stopLive(); ensureOn(); send(cmd.mic(+e.target.dataset.i), 'mic'); press('eq', 'i', e.target.dataset.i); } };
+// The strip's own microphone. It keeps the sound to itself: the page only chooses the style.
+function stripMic(style) {
+  if (style) { stopLive(); ensureOn(); setBright(); } else stopEqAuto();
+  micOn = style; send(cmd.mic(style), 'mic'); press('eq', 'i', style);
+  $('eqOut').textContent = !chr ? 'Connect to your strip first.' : style ? 'Style ' + style + ' is on. Play some music near the strip\'s control box.' : '';
+  if (!style) show(colour());
+}
+function stopEqAuto() { clearInterval(eqT); eqT = 0; $('eqAuto').setAttribute('aria-pressed', false); if (!running()) awake(false); }
+$('eq').onclick = e => { const i = e.target.dataset.i; if (i) { if (eqT) stopEqAuto(); stripMic(+i); } };
+$('eqAuto').onclick = () => {
+  if (eqT) { stopEqAuto(); return; }
+  stripMic(micOn || 1); eqT = setInterval(() => stripMic(micOn % 4 + 1), 20000);
+  $('eqAuto').setAttribute('aria-pressed', true); awake(true);
+};
 
 $('saveScene').onclick = () => {
   const name = $('sceneName').value.trim() || 'Scene ' + (S.scenes.length + 1);
