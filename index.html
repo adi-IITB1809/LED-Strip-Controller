@@ -66,7 +66,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 <body>
 <header><div>
   <div class="top">
-    <div><h1>LED controller <small>v9</small></h1><span id="status" role="status">Not connected</span></div>
+    <div><h1>LED controller <small>v10</small></h1><span id="status" role="status">Not connected</span></div>
     <button id="connect" class="main">Connect</button>
     <button id="power" aria-pressed="false">Power</button>
   </div>
@@ -212,6 +212,17 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 
 <section id="p-setup" hidden>
   <h2>Set up your strip</h2>
+  <h3>Strip length</h3>
+  <p>Built-in patterns only fit if the controller knows how long your strip is. This changes a setting stored in the controller, so first open the chip settings in LED LAMP and take a screenshot. Then close LED LAMP and match these two to it.</p>
+  <label class="row" for="chip">Chip <select id="chip"></select></label>
+  <label class="row" for="wire">Colour order <select id="wire"></select></label>
+  <p>Now pick your length. The strip turns red as far as the controller thinks it goes.</p>
+  <div class="wrap" id="metres"><button data-m="3">3 m</button><button data-m="5">5 m</button><button data-m="7">7 m</button></div>
+  <label class="row" for="count">Light sections <output id="countOut"></output></label><input id="count" type="range" min="10" max="600">
+  <div class="wrap" id="steps1"><button data-d="-10">- 10</button><button data-d="-1">- 1</button><button data-d="1">+ 1</button><button data-d="10">+ 10</button></div>
+  <p>Lower it until the far end goes dark, then raise it until the last light is just red.</p>
+  <button id="showMiddle">Play middle-out pattern</button>
+  <p id="lenOut" role="status"></p>
   <h3>Test run for tuning</h3>
   <p>Plays 16 patterns in about a minute, with a blue flash before each. Film it with a second phone or camera so the music shows can be matched to your strip.</p>
   <p><button id="testRun">Start test run</button></p>
@@ -249,7 +260,7 @@ const S = {
   hue: 18, sat: 85, bri: 70, speed: 50, on: true, look: { type: 'solid' }, mine: [], favs: [], scenes: [], alarms: [],
   move: { colours: ['#ff3b1f', '#ffb000', '#0066ff'], mode: 2, forward: true },
   steps: [{ c: '#ff3b1f', hold: 1, fade: 2 }, { c: '#7a00ff', hold: 1, fade: 2 }],
-  show: 'dj', pal: 'Neon', gap: 40, sens: 55, punchy: 60, one: '#ff0080', source: 'tab', micCmd: 3, barEnd: 'cut', barReach: 450, barSpeed: 70, micSens: 80, power: 0, order: [0, 1, 2], login: true,
+  show: 'dj', pal: 'Neon', gap: 40, sens: 55, punchy: 60, one: '#ff0080', source: 'tab', metres: 5, count: 150, chip: 4, wire: 3, micCmd: 3, barEnd: 'cut', barReach: 450, barSpeed: 70, micSens: 80, power: 0, order: [0, 1, 2], login: true,
 };
 try { Object.assign(S, JSON.parse(localStorage.getItem('led') || '{}')); } catch {}
 if (!S.micCmd) S.micCmd = 3; // 0 was only ever the untested default; 3 has been confirmed on another LEDDMX-03
@@ -279,6 +290,8 @@ const cmd = {
   listColour: (c, i, n) => [0x7b, i, 0x0e, 0xfd, ...S.order.map(k => c[k]), n, 0xbf],
   mode: m => [0x7b, FF, 0x13, m, FF, FF, FF, FF, 0xbf],
   dir: f => [0x7b, FF, 0x0d, f ? 0 : 1, FF, FF, FF, FF, 0xbf],
+  // Stored in the controller itself: which chip the strip uses, how many it has, and their colour order.
+  setup: n => [0x7b, FF, 5, S.chip, n >> 8, n & FF, S.wire, FF, 0xbf],
   play: on => [0x7b, FF, 6, on ? 1 : 0, FF, FF, FF, FF, 0xbf], // 0 freezes a pattern where it is
   // Four known ways to start a microphone style (0 to 3). Leaving is done by sending any colour or pattern.
   mic: m => S.micCmd === 2 ? [0x7b, 0x16, 1, m, FF, FF, FF, FF, 0xbf] : [0x7b, FF, 0x0b, S.micCmd === 3 ? m + 1 : m, S.micCmd === 0 ? 1 : 0, FF, FF, FF, 0xbf],
@@ -740,7 +753,7 @@ function render() {
   $('power').setAttribute('aria-pressed', S.on); $('login').setAttribute('aria-pressed', S.login);
   $('auto').setAttribute('aria-pressed', S.look.type === 'effect' && S.look.n === 255);
   $('fwd').setAttribute('aria-pressed', S.move.forward); $('back').setAttribute('aria-pressed', !S.move.forward);
-  press('modes', 'i', S.move.mode); pickShow(S.show); press('pals', 'k', S.pal); drawOne(); drawSource(); $('punchy').value = S.punchy; $('punchyOut').textContent = S.punchy + '%'; $('micSens').value = S.micSens; $('micSensOut').textContent = S.micSens + '%'; $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
+  press('modes', 'i', S.move.mode); drawLen(); pickShow(S.show); press('pals', 'k', S.pal); drawOne(); drawSource(); $('punchy').value = S.punchy; $('punchyOut').textContent = S.punchy + '%'; $('micSens').value = S.micSens; $('micSensOut').textContent = S.micSens + '%'; $('gap').value = S.gap; $('gapOut').textContent = S.gap + ' ms'; press('powers', 'i', S.power);
   drawEffects(); drawSteps(); drawLists();
 }
 
@@ -794,6 +807,30 @@ $('playSeq').onclick = () => { if (seqT) { stopLive(); S.look = { type: 'solid' 
 $('seqPresets').onclick = e => { const p = SEQ[e.target.dataset.k]; if (p) apply({ type: 'seq', steps: p.map(([c, hold, fade]) => ({ c, hold, fade })) }); };
 
 $('mic').onclick = startMic; $('linkStart').onclick = startLink; $('tabShare').onclick = shareTab;
+const CHIPS = ["LPD6803","TM1803","UCS1903","WS2811","TM1812","TM1809","WS2801","TLS3001","TLS3008","P9813","UCS8806","TM1829","TM1909"], WIRES = ["RGB","RBG","GRB","GBR","BRG","BGR","RGBW","RBGW","GRBW","GBRW","BRGW","BGRW"];
+$('chip').innerHTML = CHIPS.map((c, i) => `<option value="${i + 1}">${c}</option>`).join('');
+$('wire').innerHTML = WIRES.map((c, i) => `<option value="${i + 1}">${c}</option>`).join('');
+function drawLen() { $('chip').value = S.chip; $('wire').value = S.wire; $('count').value = S.count; $('countOut').textContent = S.count; press('metres', 'm', S.metres); }
+let lenRun = 0;
+// Clear the whole strip, set the new count, then light it. Anything past the count stays dark, which shows where it ends.
+async function sendLen() {
+  drawLen(); save();
+  if (!chr) { $('lenOut').textContent = 'Connect to your strip first.'; return; }
+  const run = ++lenRun, rest = () => new Promise(r => setTimeout(r, 200));
+  stopAll(); ensureOn(); S.look = { type: 'solid' };
+  for (const c of [cmd.setup(1024), cmd.colour([0, 0, 0]), cmd.setup(S.count), cmd.colour([255, 0, 0])]) { send(c); await rest(); if (run !== lenRun) return; }
+  $('lenOut').textContent = `Sent ${S.count} sections for ${S.metres} m.`;
+}
+$('metres').onclick = e => { const m = +e.target.dataset.m; if (m) { S.count = clamp(Math.round(S.count / S.metres * m), 10, 600); S.metres = m; sendLen(); } };
+$('steps1').onclick = e => { const d = +e.target.dataset.d; if (d) { S.count = clamp(S.count + d, 10, 600); sendLen(); } };
+$('count').oninput = () => { $('countOut').textContent = $('count').value; };
+$('count').onchange = () => { S.count = +$('count').value; sendLen(); };
+$('chip').onchange = () => { S.chip = +$('chip').value; save(); };
+$('wire').onchange = () => { S.wire = +$('wire').value; save(); };
+$('showMiddle').onclick = () => {
+  if (!chr) { $('lenOut').textContent = 'Connect to your strip first.'; return; }
+  lenRun++; S.speed = 50; apply({ type: 'effect', n: 94 }); $('lenOut').textContent = 'Red should open from the middle and reach both ends together.';
+};
 const pickShow = k => { S.show = k; press('shows', 'k', k); press('moves', 'k', k); drawBar(); };
 function drawBar() {
   $('barBox').hidden = S.show !== 'bar'; press('barEnd', 'k', S.barEnd);
