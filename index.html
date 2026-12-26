@@ -66,7 +66,7 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
 <body>
 <header><div>
   <div class="top">
-    <div><h1>LED controller <small>v10</small></h1><span id="status" role="status">Not connected</span></div>
+    <div><h1>LED controller <small>v11</small></h1><span id="status" role="status">Not connected</span></div>
     <button id="connect" class="main">Connect</button>
     <button id="power" aria-pressed="false">Power</button>
   </div>
@@ -143,10 +143,29 @@ pre{background:#0d0a0b;border-radius:10px;padding:12px;overflow-x:auto;font-size
     </div>
     <div id="tabComputer">
       <p>Open YouTube in another Chrome tab. Get a link code on your phone, type it here, then share that tab with its sound turned on.</p>
-      <label class="row" for="code">Link code from your phone</label><input id="code" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="6 characters">
+      <div id="codeBox"><label class="row" for="code">Link code from your phone</label><input id="code" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="6 characters"></div>
       <p style="margin-top:12px"><button id="tabShare" class="main">Share a tab</button></p>
     </div>
     <p id="linkOut" role="status"></p>
+  </div>
+
+  <div id="src-set" hidden>
+    <h3>DJ show: Ashke</h3>
+    <p>Lights planned in advance for every beat, stop and drop of this song. Flashes quickly just before each drop.</p>
+    <h3>Colours</h3>
+    <div class="wrap" id="setModes"><button data-k="smart">Smart</button><button data-k="club">Club</button><button data-k="single">Single colour</button></div>
+    <p id="setNote"></p>
+    <label class="row" for="setOne" id="setOneRow">Choose your colour <input id="setOne" type="color"></label>
+    <h3 id="setHow"></h3>
+    <div id="setLink"></div>
+    <div id="setLocal">
+      <label class="row" for="setFile">Your copy of the song</label><input id="setFile" type="file" accept="audio/*,video/mp4">
+      <p>It plays from this device and is never uploaded.</p>
+      <audio id="setPlayer" controls style="width:100%;margin-top:12px" hidden></audio>
+    </div>
+    <p id="setOut" class="note" role="status">Waiting for the song.</p>
+    <label class="row" for="lead">Light timing <output id="leadOut"></output></label><input id="lead" type="range" min="-400" max="400" step="10">
+    <p>Lights late? Move right. Lights early, as with a Bluetooth speaker? Move left.</p>
   </div>
 
   <div id="src-file" hidden>
@@ -260,7 +279,7 @@ const S = {
   hue: 18, sat: 85, bri: 70, speed: 50, on: true, look: { type: 'solid' }, mine: [], favs: [], scenes: [], alarms: [],
   move: { colours: ['#ff3b1f', '#ffb000', '#0066ff'], mode: 2, forward: true },
   steps: [{ c: '#ff3b1f', hold: 1, fade: 2 }, { c: '#7a00ff', hold: 1, fade: 2 }],
-  show: 'dj', pal: 'Neon', gap: 40, sens: 55, punchy: 60, one: '#ff0080', source: 'tab', metres: 5, count: 150, chip: 4, wire: 3, micCmd: 3, barEnd: 'cut', barReach: 450, barSpeed: 70, micSens: 80, power: 0, order: [0, 1, 2], login: true,
+  show: 'dj', pal: 'Neon', gap: 40, sens: 55, punchy: 60, one: '#ff0080', source: 'tab', setMode: 'smart', lead: 60, metres: 5, count: 150, chip: 4, wire: 3, micCmd: 3, barEnd: 'cut', barReach: 450, barSpeed: 70, micSens: 80, power: 0, order: [0, 1, 2], login: true,
 };
 try { Object.assign(S, JSON.parse(localStorage.getItem('led') || '{}')); } catch {}
 if (!S.micCmd) S.micCmd = 3; // 0 was only ever the untested default; 3 has been confirmed on another LEDDMX-03
@@ -614,7 +633,114 @@ $('player').onplay = async () => {
 };
 $('player').onpause = () => { if (audio && S.source === 'file' && !$('player').seeking) apply({ type: 'solid' }); };
 
-/* Sound from a browser tab on a computer. Only three loudness numbers travel to the phone, 25 times a second. */
+
+/* ---------- DJ shows ----------
+   Timings only, in ms, worked out from the recording in advance. The song itself is never part of this page. */
+const SETS = { ashke: {
+  name: 'Ashke', length: 218.06, half: 1791,
+  parts: [[0, 'calm'], [25840, 'hook'], [43080, 'build'], [43755, 'drop'], [68830, 'hook'], [71515, 'build'], [72410, 'drop'], [86740, 'calm'], [106165, 'build'], [107060, 'drop'],
+    [121390, 'hook'], [134820, 'build'], [135715, 'drop'], [171540, 'groove'], [184965, 'build'], [185860, 'drop'], [200190, 'groove'], [207355, 'calm'], [214500, 'end']],
+  kicks: [42860,43083,43307,43531,43755,45322,45994,47337,48904,49576,50247,50919,51367,52486,53158,53606,54501,56068,56516,58083,59650,60322,61665,62337,63232,63904,64575,65247,66814,67486,72411,73978,74650,75993,76888,77336,78232,78903,79351,79575,80023,80694,81142,81814,83157,83829,84724,85620,86067,107060,108627,109299,110642,112209,112881,113552,114224,115791,116463,117806,119373,135716,136612,137283,137955,139298,139970,140641,141537,142208,142880,144447,145119,146462,147805,150044,151611,152283,153626,155193,157208,158775,159447,160342,160790,162133,163029,163700,164372,165715,166611,167954,169297,171536,173775,174670,175118,178028,178476,178700,180043,181610,182282,183177,185864,186312,187431,188103,189446,191013,191685,192356,193028,194595,195267,196610,197506,198177,198849,200192],
+  claps: [44650,46442,48232,50024,51814,53606,55396,58978,60770,62561,64352,66142,67934,73306,75098,76888,78679,80470,82262,84053,85844,107956,109746,111538,113328,115120,116910,118702,136612,138402,140194,141984,143776,145566,147358,149148,150939,152730,154522,158104,159894,161686,163476,165268,167058,168850,170640,172432,174222,176014,177804,179596,181386,183177,184968,186760,188550,190342,192132,193924,195714,197506,199296,201088,202878],
+  energy: '0000000000011001411111133344443555411530454456443335442125565655566556657765554556666568888888888888888888887997887588888878798888888889875455566888888798888888888887878975200001232040220302301331334003213201223555888897888989888888887888875356776777766766677667776677677888888889798898888888798886558888898897855478888888889788888888879898455787878788778888887887788766568888987888899788888878798884788777766766666566665455560000000000', // loudness every half second, 0 to 9
+} };
+const lastBefore = (list, t) => { let a = 0, b = list.length; while (a < b) { const m = (a + b) >> 1; if (list[m] <= t) a = m + 1; else b = m; } return a - 1; };
+const wheel = d => rgb(hslHex(d));
+const hslHex = d => { const f = n => { const k = (n + ((d % 360) + 360) % 360 / 60) % 6; return Math.round(255 * (1 - Math.max(0, Math.min(k, 4 - k, 1)))); }; return hex([f(5), f(3), f(1)]); };
+// What the strip should do at time t. Either a plain colour, or `open`: a middle-out pattern that began `age` ms ago.
+function cue(set, t, mode) {
+  const p = lastBefore(set.parts.map(x => x[0]), t); if (p < 0) return { c: [0, 0, 0] };
+  const [from, kind] = set.parts[p], to = set.parts[p + 1] ? set.parts[p + 1][0] : from + 1000, into = t - from;
+  const pos = t / 500, e0 = +(set.energy[Math.floor(pos)] || 0), e1 = +(set.energy[Math.floor(pos) + 1] || 0), power = (e0 + (e1 - e0) * (pos % 1)) / 9;
+  const k = lastBefore(set.kicks, t), c = lastBefore(set.claps, t), sinceK = k < 0 ? 1e9 : t - set.kicks[k], sinceC = c < 0 ? 1e9 : t - set.claps[c];
+  const club = [[5, 4], [0, 2], [2, 5], [0, 5]][p % 4], fade = (ms, hold, tau) => ms < hold ? 1 : Math.exp((hold - ms) / tau);
+  const scale = (col, v) => col.map(x => x * clamp(v, 0, 1));
+  if (kind === 'end') return { c: [0, 0, 0] };
+  if (kind === 'calm') { // slow breathing that follows the volume, fading out at the end of the song
+    const breath = .5 - .5 * Math.cos(into / set.half * Math.PI), v = .35 + .3 * breath + .5 * power;
+    const col = mode === 'single' ? PURE[7] : mode === 'club' ? mix(PURE[2], PURE[5], .5 + .5 * Math.sin(t / 5200)) : wheel(215 + 55 * Math.sin(t / 6000) + 60 * power);
+    return { c: scale(col, v) };
+  }
+  if (kind === 'build') { // flashes that grow, then dark for an instant before the drop
+    const left = to - t, step = (into % 224) / 224;
+    return { c: left < 110 ? [0, 0, 0] : scale(mode === 'single' ? PURE[7] : PURE[6], (.55 + .45 * into / (to - from)) * (step < .45 ? 1 : 0)) };
+  }
+  if (kind === 'hook') { // no drums: one middle-out bloom every two beats, in a new colour
+    const n = Math.floor(into / set.half), age = into % set.half, i = mode === 'single' ? 7 : mode === 'club' ? club[n % 2] : [2, 4, 5, 0, 3, 1][(n + p) % 6];
+    return { open: i, id: from + n, age, c: scale(PURE[i], .95 - .5 * age / set.half) };
+  }
+  if (kind === 'drop' && into < S.barReach) return { open: mode === 'single' ? 7 : 6, id: from, age: into, c: PURE[mode === 'single' ? 7 : 6] };
+  // drums: kicks hit hard, claps answer, and a held vocal glows when the drums stop
+  const soft = kind === 'groove' ? .85 : 1, hit = fade(sinceK, 90, 190) * soft, clap = fade(sinceC, 80, 130) * soft;
+  const quiet = Math.min(sinceK, sinceC), glow = clamp((quiet - 650) / 500, 0, 1) * (.35 + .35 * power);
+  let a, b;
+  if (mode === 'single') { a = PURE[7]; b = scale(PURE[7], .75); }
+  else if (mode === 'club') { const flip = Math.floor(into / (set.half * 8)) % 2; a = PURE[club[flip]]; b = PURE[club[1 - flip]]; }
+  else { const h = 330 + k * 47 - 40 * power; a = wheel(h); b = wheel(330 + c * 47 + 180); } // Smart: every hit moves the colour on
+  const v = Math.max(hit, glow);
+  return { c: a.map((x, i) => Math.min(255, Math.max(x * v, b[i] * clap))) };
+}
+let setClock = null, setOpen = null, setSaid = 0;
+const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const PART = { calm: 'Calm', hook: 'Vocals', build: 'Build-up', drop: 'Drop', groove: 'Groove', end: 'End' };
+function runSet() {
+  const now = performance.now(), t = setClock && setClock(now);
+  if (t === null || !Number.isFinite(t)) { level(1); show([0, 0, 0]); setOpen = null; return; }
+  const set = SETS.ashke, q = cue(set, t + S.lead, S.setMode);
+  // Start the strip's own pattern on time, then hand over to a plain colour once it has reached the ends.
+  if (q.open !== undefined && q.age < S.barReach && (setOpen === q.id || q.age < 150)) { if (setOpen !== q.id) { setOpen = q.id; pace(S.barSpeed); fx(FX.open(q.open), true); shown = PURE[q.open]; } }
+  else { level(1); show(q.c); }
+  if (now - setSaid > 300) { setSaid = now; $('setOut').textContent = (chr || pipe ? '' : 'Strip not connected. ') + mmss(t / 1000) + '  ' + PART[set.parts[Math.max(0, lastBefore(set.parts.map(x => x[0]), t))][1]]; }
+}
+function beginSet(clock, stop) {
+  begin(() => { off(); setClock = null; stop(); $('setOut').textContent = 'Stopped.'; });
+  setClock = clock; setOpen = null; audio.set = true; const off = ticker(runSet, 20);
+}
+/* The computer sends its place in the song. Delay can only make a message late, never early, so the earliest recent one is the most accurate. */
+let marks = [], farMode = '', heardAt = 0;
+function follow(d) {
+  const now = performance.now();
+  if (d.mode + d.one !== farMode && ['smart', 'club', 'single'].includes(d.mode)) { farMode = d.mode + d.one; S.setMode = d.mode; if (/^#[0-9a-f]{6}$/i.test(d.one)) setOne(d.one); drawSet(); save(); }
+  heardAt = now;
+  if (!d.on) { marks = []; return; }
+  const start = now - d.t;
+  if (marks.length && Math.abs(start - Math.min(...marks)) > 400) marks = []; // the song was moved to another place
+  marks.push(start); if (marks.length > 25) marks.shift();
+}
+const farClock = now => marks.length && now - heardAt < 3000 ? now - Math.min(...marks) : null;
+const place = () => { const a = $('setPlayer'); return { show: 'ashke', on: !a.paused && !a.ended, t: Math.round(a.currentTime * 1000), mode: S.setMode, one: S.one }; };
+$('setFile').onchange = () => { const f = $('setFile').files[0], a = $('setPlayer'); if (!f) return; if (a.src) URL.revokeObjectURL(a.src); a.src = URL.createObjectURL(f); a.hidden = false; $('setOut').textContent = 'Ready. Press play.'; };
+$('setPlayer').onerror = () => { $('setOut').textContent = "This file can't be played. Try an MP3."; };
+$('setPlayer').onloadedmetadata = () => { if (Math.abs($('setPlayer').duration - SETS.ashke.length) > 1.5) warn('This is ' + mmss($('setPlayer').duration) + ' long, but the show was made for the ' + mmss(SETS.ashke.length) + ' music video version. The lights may not match.'); else warn(''); };
+let setBusy = false;
+$('setPlayer').onplay = async () => {
+  const a = $('setPlayer'), code = canShare ? $('code').value.trim().toUpperCase() : '';
+  if (setBusy || (audio && audio.set)) return;
+  let out = null;
+  if (code) {
+    setBusy = true; a.pause(); linkSay('Linking to your phone…');
+    try { out = await dial(code); } catch (e) { unlink(); linkSay(noLink(e)); setBusy = false; return; }
+  } else if (!chr) linkSay(canShare ? 'Type the code from your phone to light the strip.' : '');
+  let tell = 0;
+  beginSet(() => a.paused ? null : a.currentTime * 1000, () => { clearInterval(tell); a.pause(); if (out) { unlink(); linkSay('Link closed.'); } });
+  if (out) {
+    pipe = out; out.on('close', () => { if (pipe === out && audio) { apply({ type: 'solid' }); linkSay('The phone closed the link.'); } });
+    tell = ticker(() => { if (out.open) out.send(place()); }, 120); const end = tell; tell = 0; const old = audio.stop; audio.stop = () => { end(); old(); };
+    linkSay('Linked. The lights follow this player.');
+  }
+  setBusy = false; if (a.paused) a.play().catch(() => { $('setOut').textContent = 'Linked. Press play again.'; });
+};
+function drawSet() {
+  press('setModes', 'k', S.setMode); $('setOneRow').hidden = S.setMode !== 'single'; $('setOne').value = S.one; $('oneChip').style.background = S.one;
+  $('setNote').textContent = { smart: 'The colour moves on with every hit, cool in calm parts and hot in drops.', club: 'Violet, cyan, blue and red, with white on the drops.', single: 'Only your colour. The beat, stops and drops do the work.' }[S.setMode];
+  $('lead').value = S.lead; $('leadOut').textContent = (S.lead > 0 ? '+' : '') + S.lead + ' ms';
+}
+$('setModes').onclick = e => { const k = e.target.dataset.k; if (k) { S.setMode = k; drawSet(); save(); } };
+$('setOne').oninput = () => { setOne($('setOne').value); drawOne(); save(); };
+$('lead').oninput = () => { S.lead = +$('lead').value; drawSet(); save(); };
+
+/* Sound from a browser tab on a computer. Only three loudness numbers travel to the phone, 25 times a second.
+   A DJ show sends its place in the song instead. */
 let peer = null, pipe = null;
 const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad/.test(navigator.userAgent);
 $('tabPhone').hidden = canShare; $('tabComputer').hidden = !canShare;
@@ -634,18 +760,32 @@ async function startLink() {
   const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', code = Array.from(crypto.getRandomValues(new Uint32Array(6)), v => abc[v % abc.length]).join('');
   const me = peer = new Peer(ID + code);
   $('linkStart').textContent = 'Close the link';
-  me.on('open', () => { $('linkCode').hidden = false; $('linkCode').textContent = 'Code: ' + code; linkSay('On your computer, open this same page, choose YouTube, and type the code. Keep this page open.'); awake(true); });
+  me.on('open', () => { $('linkCode').hidden = false; $('linkCode').textContent = 'Code: ' + code; linkSay('On your computer, open this same page, choose ' + (S.source === 'set' ? 'DJ show' : 'YouTube') + ', and type the code. Keep this page open.'); awake(true); });
   me.on('error', e => { if (peer === me) { unlink(); linkSay('The link failed (' + e.type + '). Try again.'); } });
   me.on('connection', c => {
     if (pipe && pipe.open) { c.close(); return; }
     pipe = c;
-    c.on('open', () => { linkSay('Computer linked. Play something on YouTube.'); begin(() => {}); });
+    c.on('open', () => { linkSay(S.source === 'set' ? 'Computer linked.' : 'Computer linked. Play something on YouTube.'); begin(() => {}); });
     c.on('data', d => {
+      if (pipe === c && d && d.show === 'ashke' && Number.isFinite(d.t)) {
+        if (!audio) return;
+        if (!audio.set) { marks = []; farMode = ''; beginSet(farClock, () => { marks = []; }); linkSay('Computer linked. Playing the Ashke show.'); }
+        follow(d); return;
+      }
       if (pipe !== c || !Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite)) return;
       if (!audio) return; // stopped on the phone by choosing something else
       const [bass, mid, high] = d.map(v => clamp(v, 0, 1)); hear({ bass, mid, high });
     });
     c.on('close', () => { if (pipe !== c) return; pipe = null; linkSay('The computer disconnected. The code still works.'); if (audio) apply({ type: 'solid' }); });
+  });
+}
+const noLink = e => "Couldn't link: " + e.message + '. Check the code. If it keeps failing, connect the computer to your phone\'s hotspot.';
+async function dial(code) {
+  await loadPeer();
+  return new Promise((yes, no) => {
+    const me = peer = new Peer(); const late = setTimeout(() => no(new Error('no answer from the phone')), 12000);
+    me.on('error', e => { clearTimeout(late); no(new Error(e.type === 'peer-unavailable' ? 'that code was not found' : e.type)); });
+    me.on('open', () => { const c = me.connect(ID + code, { reliable: false, serialization: 'json' }); c.on('open', () => { clearTimeout(late); yes(c); }); });
   });
 }
 async function shareTab() {
@@ -660,14 +800,8 @@ async function shareTab() {
   let out = null;
   if (code) {
     linkSay('Linking to your phone…');
-    try {
-      await loadPeer();
-      out = await new Promise((yes, no) => {
-        const me = peer = new Peer(); const late = setTimeout(() => no(new Error('no answer from the phone')), 12000);
-        me.on('error', e => { clearTimeout(late); no(new Error(e.type === 'peer-unavailable' ? 'that code was not found' : e.type)); });
-        me.on('open', () => { const c = me.connect(ID + code, { reliable: false, serialization: 'json' }); c.on('open', () => { clearTimeout(late); yes(c); }); });
-      });
-    } catch (e) { unlink(); stopStream(); linkSay("Couldn't link: " + e.message + '. Check the code. If it keeps failing, connect the computer to your phone\'s hotspot.'); return; }
+    try { out = await dial(code);
+    } catch (e) { unlink(); stopStream(); linkSay(noLink(e)); return; }
   }
   const ctx = new AudioContext(); await ctx.resume();
   let off = () => {};
@@ -711,7 +845,7 @@ const card = ([k, [n, d]]) => `<div class="item"><button data-k="${k}"><b>${n}</
 const MOVING = ['bar', 'burst', 'tide', 'bounce', 'comet'];
 $('shows').innerHTML = Object.entries(SHOWS).filter(([k]) => !MOVING.includes(k)).map(card).join('');
 $('moves').innerHTML = Object.entries(SHOWS).filter(([k]) => MOVING.includes(k)).map(card).join('');
-$('sources').innerHTML = [['tab', 'YouTube'], ['file', 'Song file'], ['strip', "Strip's mic"], ['mic', "Phone's mic"]].map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
+$('sources').innerHTML = [['set', 'DJ show'], ['tab', 'YouTube'], ['file', 'Song file'], ['strip', "Strip's mic"], ['mic', "Phone's mic"]].map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
 if (!setOne(S.one)) setOne('#ff0080');
 $('pals').innerHTML = Object.entries(PALS).map(([k, v]) => `<button data-k="${k}">${k === 'Single' ? 'Single colour' : k} <span class="chips">${v.map(i => `<i${i === 7 ? ' id="oneChip"' : ''} style="background:${hex(PURE[i])}"></i>`).join('')}</span></button>`).join('');
 $('oneQuick').innerHTML = QUICK.map((c, i) => dot(c, NAMES[i])).join('');
@@ -842,8 +976,13 @@ $('barEnd').onclick = e => { const k = e.target.dataset.k; if (k) { S.barEnd = k
 for (const id of ['barReach', 'barSpeed']) $(id).oninput = () => { S[id] = +$(id).value; drawBar(); save(); };
 $('shows').onclick = $('moves').onclick = e => { const b = e.target.closest('button'); if (!b) return; pickShow(b.dataset.k); save(); if (!audio) say('Show chosen. Start the music source above to see it.'); };
 function drawSource() {
-  for (const k of ['tab', 'file', 'strip', 'mic']) $('src-' + k).hidden = S.source !== k;
-  $('showBox').hidden = S.source === 'strip'; press('sources', 'k', S.source);
+  for (const k of ['set', 'tab', 'file', 'strip', 'mic']) $('src-' + k).hidden = S.source !== k;
+  $('showBox').hidden = S.source === 'strip' || S.source === 'set';
+  // The link controls are shared by YouTube and DJ show, so they move to whichever is open.
+  const dj = S.source === 'set'; (dj ? $('setLink') : $('src-tab')).append($('tabPhone')); if (!dj) $('src-tab').append($('tabComputer'));
+  if (dj) $('setLink').append($('codeBox')); else $('tabComputer').insertBefore($('codeBox'), $('tabShare').parentNode);
+  (dj ? $('setLink') : $('src-tab')).append($('linkOut')); $('codeBox').hidden = !canShare;
+  $('setHow').textContent = canShare ? 'Play it from this computer' : 'Follow your computer, or play it here'; drawSet(); press('sources', 'k', S.source);
 }
 $('sources').onclick = e => { const k = e.target.dataset.k; if (!k || k === S.source) return; if (audio || micOn >= 0) apply({ type: 'solid' }); if (peer) { unlink(); linkSay(''); } S.source = k; drawSource(); save(); };
 $('pals').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.pal = b.dataset.k; press('pals', 'k', S.pal); drawOne(); save(); if (S.pal === 'Single') try { $('one').showPicker(); } catch {} };
@@ -981,7 +1120,7 @@ function preview(t) {
   const k = S.on ? .15 + .85 * S.bri / 100 * dimBy * (audio ? liveLvl : 1) : .06;
   if (n !== fxShown) { fxShown = n; fxFrom = t; }
   let px;
-  if (audio && S.show === 'bar') { const s = barSpan(performance.now()), c = hex(PURE[bar.colour]); px = leds.map((_, i) => [c, Math.abs(i - (N - 1) / 2) / (N / 2) < s ? 1 : 0]); }
+  if (audio && !audio.set && S.show === 'bar') { const s = barSpan(performance.now()), c = hex(PURE[bar.colour]); px = leds.map((_, i) => [c, Math.abs(i - (N - 1) / 2) / (N / 2) < s ? 1 : 0]); }
   else if (n) px = pixels(n, still.matches ? 900 : t - fxFrom, speed, N);
   else if (l.type === 'move' && !audio && !seqT) {
     const cs = l.move.colours, off = still.matches ? 0 : Math.floor(t / (420 - speed * 3.6)) * (l.move.forward ? 1 : -1);
